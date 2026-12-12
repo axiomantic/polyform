@@ -579,9 +579,22 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
       echo ">>> [TEST] Bounded test runner enforced timeout (${HANG_ELAPSED}s) and rejected bad override."
 
       echo ">>> [TEST] Verifying nimble testFast / just test-fast bundling & timeout contract..."
-      grep -q "test-fast:" "${DEST}/justfile"
-      (cd "${DEST}" && just test-fast)
-      test ! -f "${DEST}/nimcache/megatest.nim"
+      assert_no_megatest() {
+        if [[ -f "${DEST}/nimcache/megatest.nim" ]]; then
+          echo "ERROR: nimcache/megatest.nim driver left behind $1:" >&2
+          ls -la "${DEST}/nimcache" >&2
+          exit 1
+        fi
+      }
+      if ! grep -q "test-fast:" "${DEST}/justfile"; then
+        echo "ERROR: ${FIXTURE} justfile has no test-fast recipe" >&2
+        exit 1
+      fi
+      if ! (cd "${DEST}" && just test-fast); then
+        echo "ERROR: just test-fast failed on the stock fixture" >&2
+        exit 1
+      fi
+      assert_no_megatest "after just test-fast"
       LEFTOVER_FAST_BINS=$(find "${DEST}/nimcache/bin" -type f 2>/dev/null || true)
       if [[ -n "${LEFTOVER_FAST_BINS}" ]]; then
         echo "ERROR: compiled binaries left in nimcache/bin after just test-fast:" >&2
@@ -591,8 +604,11 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
 
       mkdir -p "${DEST}/tests/unit"
       printf 'import std/unittest\nsuite "unit sample":\n  test "passes":\n    check true\n' > "${DEST}/tests/unit/test_unit_sample.nim"
-      (cd "${DEST}" && just test-fast)
-      test ! -f "${DEST}/nimcache/megatest.nim"
+      if ! (cd "${DEST}" && just test-fast); then
+        echo "ERROR: just test-fast failed with tests/unit/test_unit_sample.nim" >&2
+        exit 1
+      fi
+      assert_no_megatest "after just test-fast with tests/unit"
 
       printf 'import std/os\ndiscard stdin.readAll()\nwhile true:\n  sleep(100)\n' > "${DEST}/tests/unit/test_zz_hang.nim"
       set +e
@@ -609,7 +625,8 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
         echo "${FAST_HANG_OUT}" >&2
         exit 1
       fi
-      test ! -f "${DEST}/nimcache/megatest.nim"
+      assert_no_megatest "after nimble testFast timeout (rc=${FAST_HANG_RC}); output was:
+${FAST_HANG_OUT}"
       LEFTOVER_FAST_BINS=$(find "${DEST}/nimcache/bin" -type f 2>/dev/null || true)
       if [[ -n "${LEFTOVER_FAST_BINS}" ]]; then
         echo "ERROR: compiled binaries left in nimcache/bin after nimble testFast timeout:" >&2
@@ -644,14 +661,14 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
 
       A1=$(cd "${ARC_DIR_A}" && POLYFORM_C_ARCHIVE_CACHE="${ARCHIVE_CACHE}" just build-c-archive)
       test -s "${A1}"
-      STAT_A1=$(stat -f "%i %m" "${A1}" 2>/dev/null || stat -c "%i %Y" "${A1}")
+      STAT_A1=$(stat -c "%i %Y" "${A1}" 2>/dev/null || stat -f "%i %m" "${A1}")
 
       A2=$(cd "${ARC_DIR_B}" && POLYFORM_C_ARCHIVE_CACHE="${ARCHIVE_CACHE}" just build-c-archive)
       if [[ "${A2}" != "${A1}" ]]; then
         echo "ERROR: cross-directory C archive cache miss: A1=${A1}, A2=${A2}" >&2
         exit 1
       fi
-      STAT_A2=$(stat -f "%i %m" "${A2}" 2>/dev/null || stat -c "%i %Y" "${A2}")
+      STAT_A2=$(stat -c "%i %Y" "${A2}" 2>/dev/null || stat -f "%i %m" "${A2}")
       if [[ "${STAT_A2}" != "${STAT_A1}" ]]; then
         echo "ERROR: C archive was rewritten instead of cache hit: ${STAT_A1} vs ${STAT_A2}" >&2
         exit 1
@@ -753,7 +770,7 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
 
     if [[ "${HAS_NIM}" == "true" ]]; then
       # Anti-carcass assertion: zero stray compiled test binaries left in tests/
-      STRAY_BINARIES=$(find "${DEST}/tests" -maxdepth 1 -type f -perm +111 ! -name "*.*" 2>/dev/null || true)
+      STRAY_BINARIES=$(find "${DEST}/tests" -maxdepth 1 -type f -perm -u+x ! -name "*.*" 2>/dev/null || true)
       if [[ -n "${STRAY_BINARIES}" ]]; then
         echo "ERROR: Found stray compiled test binaries in ${DEST}/tests:" >&2
         echo "${STRAY_BINARIES}" >&2

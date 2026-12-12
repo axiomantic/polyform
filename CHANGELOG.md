@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Updated `template/.envrc.jinja` to resolve canonical physical `PROJECT_ROOT` (`pwd -P`), scope `CACHE_ROOT` by a 12-char `WORKSPACE_HASH`, isolate `NIMCACHE` to `$PROJECT_ROOT/nimcache`, configure `CCACHE_BASEDIR="$PROJECT_ROOT"` with `ccache` `PATH_add` discovery, and export `-ffile-prefix-map` in `CFLAGS`/`CXXFLAGS` idempotently.
   - Added cross-directory `ccache` reuse verification (two different directory depths) and `CCACHE_DISABLE=1` negative control to `tests/test_fixtures.sh`.
 
+### Fixed
+- **Linux CI Portability of `nimble testFast` / C Archive Fixture Checks:** Replaced BSD-only `find -perm +111` with `-perm -u+x` (GNU find rejected it, silently skipping stray test-binary cleanup in `test`/`test-fast` recipes), made the C archive inode/mtime probe try GNU `stat -c` before BSD `stat -f` (GNU `stat -f` reports filesystem status and never detected a rebuild), and made the `testFast` fixture assertions emit explicit `ERROR:` messages instead of exiting silently.
+
 ### Removed
 - **Duplicate Static `template/nim.cfg`:** Removed obsolete `template/nim.cfg` superseded by `template/nim.cfg.jinja`.
 
