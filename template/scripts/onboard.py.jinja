@@ -14,6 +14,7 @@ import argparse
 import datetime
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -257,8 +258,10 @@ def finish_onboarding(repo_root: str, no_commit: bool = False) -> None:
             "If git reported an unknown author identity, run:\n"
             '  git config user.name "Your Name"\n'
             '  git config user.email "you@example.com"\n'
-            "then rerun `just finish-onboarding`, or use `just finish-onboarding --no-commit` "
-            "and commit manually.",
+            "then commit the staged changes yourself (do not rerun `just finish-onboarding`; "
+            "the onboarding artifacts are already removed):\n\n"
+            f"  git commit -m {shlex.quote(commit_msg)}\n\n"
+            "(To skip the commit up front, use `just finish-onboarding --no-commit`.)",
             file=sys.stderr,
         )
         sys.exit(exc.returncode or 1)
