@@ -345,12 +345,20 @@ assert "pull_request" in rule_types, "Missing pull_request rule"
     test -d "${DEST}/ts"
   fi
 
-  # Negative control: non-C/C++ fixtures must not have include/
+  # Negative control: non-C/C++ fixtures must not have include/ or build_c_archive.py
   if [[ "${HAS_C_CPP}" == "false" ]]; then
     test ! -d "${DEST}/include"
     test ! -f "${DEST}/headerkit.toml"
+    test ! -f "${DEST}/scripts/build_c_archive.py"
+    if grep -q "build-c-archive:" "${DEST}/justfile"; then
+      echo "ERROR: ${FIXTURE} justfile must not contain build-c-archive when has_c_cpp=false" >&2
+      exit 1
+    fi
   else
     test -d "${DEST}/include"
+    test -f "${DEST}/scripts/build_c_archive.py"
+    test -x "${DEST}/scripts/build_c_archive.py"
+    grep -q "build-c-archive:" "${DEST}/justfile"
     if [[ "${C_BINDING}" == "headerkit" ]]; then
       test -f "${DEST}/headerkit.toml"
       test -f "${DEST}/scripts/generate_bindings.py"
@@ -478,6 +486,8 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
     fi
     if [[ "${HAS_PYTHON}" == "true" ]]; then
       (cd "${DEST}" && uv run --with ruff ruff check .)
+    elif [[ "${HAS_C_CPP}" == "true" ]]; then
+      (cd "${DEST}" && uv run --with ruff ruff check scripts/build_c_archive.py)
     fi
     echo ">>> [LINT] ${FIXTURE} linters passed cleanly."
   fi
@@ -567,6 +577,46 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
         exit 1
       fi
       echo ">>> [TEST] Bounded test runner enforced timeout (${HANG_ELAPSED}s) and rejected bad override."
+
+      echo ">>> [TEST] Verifying nimble testFast / just test-fast bundling & timeout contract..."
+      grep -q "test-fast:" "${DEST}/justfile"
+      (cd "${DEST}" && just test-fast)
+      test ! -f "${DEST}/nimcache/megatest.nim"
+      LEFTOVER_FAST_BINS=$(find "${DEST}/nimcache/bin" -type f 2>/dev/null || true)
+      if [[ -n "${LEFTOVER_FAST_BINS}" ]]; then
+        echo "ERROR: compiled binaries left in nimcache/bin after just test-fast:" >&2
+        echo "${LEFTOVER_FAST_BINS}" >&2
+        exit 1
+      fi
+
+      mkdir -p "${DEST}/tests/unit"
+      printf 'import std/unittest\nsuite "unit sample":\n  test "passes":\n    check true\n' > "${DEST}/tests/unit/test_unit_sample.nim"
+      (cd "${DEST}" && just test-fast)
+      test ! -f "${DEST}/nimcache/megatest.nim"
+
+      printf 'import std/os\ndiscard stdin.readAll()\nwhile true:\n  sleep(100)\n' > "${DEST}/tests/unit/test_zz_hang.nim"
+      set +e
+      FAST_HANG_OUT=$(cd "${DEST}" && env "${TIMEOUT_ENV}=3" nimble testFast 2>&1)
+      FAST_HANG_RC=$?
+      set -e
+      rm -rf "${DEST}/tests/unit"
+      if [[ "${FAST_HANG_RC}" -eq 0 ]]; then
+        echo "ERROR: nimble testFast passed despite hanging tests/unit/test_zz_hang.nim" >&2
+        exit 1
+      fi
+      if ! grep -q "^TIMEOUT: .*exceeded 3s$" <<< "${FAST_HANG_OUT}"; then
+        echo "ERROR: expected 'TIMEOUT: ... exceeded 3s' line from nimble testFast:" >&2
+        echo "${FAST_HANG_OUT}" >&2
+        exit 1
+      fi
+      test ! -f "${DEST}/nimcache/megatest.nim"
+      LEFTOVER_FAST_BINS=$(find "${DEST}/nimcache/bin" -type f 2>/dev/null || true)
+      if [[ -n "${LEFTOVER_FAST_BINS}" ]]; then
+        echo "ERROR: compiled binaries left in nimcache/bin after nimble testFast timeout:" >&2
+        echo "${LEFTOVER_FAST_BINS}" >&2
+        exit 1
+      fi
+      echo ">>> [TEST] nimble testFast verified (bundling, tests/unit/ discovery, and timeout)."
     fi
     if [[ "${HAS_TYPESCRIPT}" == "true" && "${TS_BRIDGE}" == "wasm" ]]; then
       echo ">>> [BUILD] Compiling WASM module..."
@@ -583,6 +633,48 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
       echo ">>> [TEST] Verifying C ABI & HeaderKit tripwire..."
       # Tripwire test runs as part of nimble test in tests/test_tripwire.nim
       test -f "${DEST}/tests/test_tripwire.nim"
+    fi
+    if [[ "${HAS_C_CPP}" == "true" ]]; then
+      echo ">>> [TEST] Verifying content-addressed static C archive cache across directory depths..."
+      ARC_DIR_A="${FIXTURE_DIR}/arc-a/${FIXTURE}"
+      ARC_DIR_B="${FIXTURE_DIR}/nested/arc-b/${FIXTURE}"
+      ARCHIVE_CACHE="${FIXTURE_DIR}/c-archive-cache"
+      uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${ARC_DIR_A}"
+      uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${ARC_DIR_B}"
+
+      A1=$(cd "${ARC_DIR_A}" && POLYFORM_C_ARCHIVE_CACHE="${ARCHIVE_CACHE}" just build-c-archive)
+      test -s "${A1}"
+      STAT_A1=$(stat -f "%i %m" "${A1}" 2>/dev/null || stat -c "%i %Y" "${A1}")
+
+      A2=$(cd "${ARC_DIR_B}" && POLYFORM_C_ARCHIVE_CACHE="${ARCHIVE_CACHE}" just build-c-archive)
+      if [[ "${A2}" != "${A1}" ]]; then
+        echo "ERROR: cross-directory C archive cache miss: A1=${A1}, A2=${A2}" >&2
+        exit 1
+      fi
+      STAT_A2=$(stat -f "%i %m" "${A2}" 2>/dev/null || stat -c "%i %Y" "${A2}")
+      if [[ "${STAT_A2}" != "${STAT_A1}" ]]; then
+        echo "ERROR: C archive was rewritten instead of cache hit: ${STAT_A1} vs ${STAT_A2}" >&2
+        exit 1
+      fi
+
+      printf '\n/* cache-invalidation-probe */\n' >> "${ARC_DIR_B}/include/${PKG_SLUG}.h"
+      A3=$(cd "${ARC_DIR_B}" && POLYFORM_C_ARCHIVE_CACHE="${ARCHIVE_CACHE}" just build-c-archive)
+      if [[ "${A3}" == "${A1}" ]] || [[ ! -s "${A3}" ]]; then
+        echo "ERROR: header change did not invalidate C archive cache: A1=${A1}, A3=${A3}" >&2
+        exit 1
+      fi
+
+      set +e
+      EMPTY_ARC_OUT=$(cd "${ARC_DIR_B}" && python3 scripts/build_c_archive.py --name empty --sources "include/nonexistent_*.c" 2>&1)
+      EMPTY_ARC_RC=$?
+      set -e
+      if [[ "${EMPTY_ARC_RC}" -eq 0 ]]; then
+        echo "ERROR: build_c_archive.py exited 0 despite missing sources" >&2
+        echo "${EMPTY_ARC_OUT}" >&2
+        exit 1
+      fi
+      rm -rf "${FIXTURE_DIR}/arc-a" "${FIXTURE_DIR}/nested" "${ARCHIVE_CACHE}"
+      echo ">>> [TEST] C archive cache hit, header invalidation, and missing-source negative control passed."
     fi
     if [[ "${DOCS_ENGINE}" == "starlight" ]]; then
       echo ">>> [TEST] Verifying documentation build for ${FIXTURE} (starlight)..."

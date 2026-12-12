@@ -40,6 +40,10 @@ test:
 test-nim:
     nimble test
     @find tests -maxdepth 1 -type f -perm +111 ! -name "*.*" -delete 2>/dev/null || true
+
+test-fast:
+    nimble testFast
+    @find tests -maxdepth 1 -type f -perm +111 ! -name "*.*" -delete 2>/dev/null || true
 {%- endif %}
 {%- if has_python %}
 
@@ -159,6 +163,12 @@ build-wheel:
 # Generate HeaderKit foreign C bindings
 gen-bindings:
     headerkit generate || python3 scripts/generate_bindings.py
+{%- endif %}
+{%- if has_c_cpp %}
+
+# Build content-addressed static C archive (reused across workspaces)
+build-c-archive:
+    python3 scripts/build_c_archive.py --name {{ package_name }}_c --sources "include/*.c" --include-dir include --print-path
 {%- endif %}
 
 {%- if docs_engine == 'starlight' %}

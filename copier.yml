@@ -216,6 +216,7 @@ _exclude:
 
   # 4. Foreign C/C++ exclusions
   - "{% if not has_c_cpp %}include{% endif %}"
+  - "{% if not has_c_cpp %}scripts/build_c_archive.py{% endif %}"
   - "{% if not (has_c_cpp or (has_nim and has_python and (python_bridge_strategy | default('none')) in ['ctypes_cabi', 'naganim'])) %}CMakeLists.txt{% endif %}"
 
   # 5. Overlap Bridge exclusions

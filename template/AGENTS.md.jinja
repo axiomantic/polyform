@@ -20,6 +20,12 @@ The justfile is the canonical command surface. Don't memorize `nimble` invocatio
 |---|---|---|
 | Setup | `just setup` | Installs project dependencies |
 | Run tests | `just test` | Discovers and runs all test files via nimble test |
+{%- if has_nim %}
+| Fast unit tests | `just test-fast` | Bundles pure unit suites (`tests/unit/` or non-`*_integration.nim`) into one binary |
+{%- endif %}
+{%- if has_c_cpp %}
+| Build C archive | `just build-c-archive` | Builds content-addressed static C archive reused across workspaces |
+{%- endif %}
 | Lint | `just lint` | nph --check + nimble check |
 | Auto-format | `just fmt` | nph (in-place) |
 {% if docs_engine != 'none' %}
@@ -59,6 +65,13 @@ Documentation lives in `docs/` powered by Starlight with automated API extractio
 - **Testing:** stdlib `unittest` discovered via `just test`.
 {%- if has_nim %}
 - **Bounded test suites:** every Nim test task routes through `runSuite` in `{{ package_name }}.nimble`, which runs each compiled suite under GNU `timeout --kill-after=10 <secs>` (default 300s) with stdin from the null device. Never add raw `nim c -r` / `nim r` calls to test tasks. Give heavy suites an explicit budget (`runSuite(file, timeoutSec = 600)`). `{{ package_name | upper }}_TEST_TIMEOUT=<secs>` overrides the budget; `=0` is the only opt-out and is for local debugging only. A missing `timeout`/`gtimeout` fails the task rather than running unbounded (macOS: `brew install coreutils`).
+- **Fast bundled unit tests (`just test-fast` / `nimble testFast`):** place pure unit suites under `tests/unit/t*.nim` (or mark heavy integration suites as `tests/*_integration.nim`). `just test-fast` compiles matching unit suites into one binary under `nimcache/megatest.nim` with the same wall-clock timeout, while `just test` runs every suite individually.
+{%- endif %}
+{%- if has_nim or has_c_cpp %}
+- **Cross-workspace compiler caching:** `config.nims`, `.envrc`, and CMake apply `-ffile-prefix-map` (mapping the physical checkout root to `/{{ package_name }}`) and configure `ccache` with `CCACHE_BASEDIR` and `CCACHE_NOHASHDIR=1`, while keeping `NIMCACHE` isolated per workspace (`nimcache/`). Set `CCACHE_DISABLE=1` or `POLYFORM_NO_CCACHE=1` to bypass `ccache`.
+{%- endif %}
+{%- if has_c_cpp %}
+- **Content-addressed C archive cache (`just build-c-archive`):** `scripts/build_c_archive.py` hashes compiler identity, flags, headers, and C sources to build and reuse static `.a` archives across workspaces under `$POLYFORM_C_ARCHIVE_CACHE` (default `~/.cache/polyform-c-archives/{{ repo_name }}`).
 {%- endif %}
 - **Doc comments:** standard Nim `## ` doc comments parsed automatically into API references.
 - **Formatting authority:** `nph` is the only formatter (pinned to v0.7.0 in pre-commit, ci.yml, and Setup). Do not hand-format.

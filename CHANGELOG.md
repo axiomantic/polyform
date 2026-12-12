@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Fast Unit-Test Bundler (`nimble testFast` / `just test-fast`) & Content-Addressed Static C Archive Cache:**
+  - Extended `template/{{ package_name }}.nimble.jinja` to discover `tests/unit/t*.nim` alongside `tests/t*.nim`, factored `extraCompileFlags` into `runSuite` (preserving bounded timeouts without duplicating timeout logic), and added `unitTestSuites()`, `runBundledSuites()`, and `task testFast` (`just test-fast` in `template/justfile.jinja`).
+  - Added `template/scripts/build_c_archive.py.jinja` (excluded when `not has_c_cpp` in `copier.yml`) and `just build-c-archive` to compile and cache content-addressed `.a` archives keyed by compiler identity, flags, headers, and C sources with `-ffile-prefix-map` and atomic `os.replace` publishing.
+  - Documented `just test-fast`, `just build-c-archive`, and cross-workspace `ccache` / `NIMCACHE` conventions in `template/AGENTS.md.jinja` and `template/NEXT_STEPS.md.jinja`.
+  - Added `tests/unit/` discovery, `nimble testFast` timeout negative control, and cross-directory C archive cache hit, header-invalidation, and missing-source negative controls to `tests/test_fixtures.sh`.
 - **Universal Cross-Directory `ccache`, `-ffile-prefix-map`, and Strand-Safe `NIMCACHE` Isolation:**
   - Added `template/config.nims.jinja` (excluded for non-Nim projects via `copier.yml`) to auto-detect standard `ccache` wrapper directories, apply `-ffile-prefix-map` from the physical project root to `/{{ package_name }}`, and populate `CCACHE_BASEDIR`, `CCACHE_NOHASHDIR`, and `CCACHE_SLOPPINESS` even outside `direnv` sessions (honoring `CCACHE_DISABLE=1` and `POLYFORM_NO_CCACHE=1`).
   - Added `ccache` launcher detection and `-ffile-prefix-map` compile options to `template/CMakeLists.txt.jinja` and `-ffile-prefix-map` with canonical physical `ROOT_DIR` (`pwd -P`) to `template/scripts/compile_wasm.sh.jinja`.

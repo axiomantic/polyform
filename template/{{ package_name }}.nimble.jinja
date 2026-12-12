@@ -1,4 +1,4 @@
-import std/[os, strutils]
+import std/[algorithm, os, strutils]
 
 # Package
 
@@ -60,7 +60,9 @@ proc pruneTestBinaries() =
       except OSError:
         discard
 
-proc runSuite(file: string, timeoutSec = DefaultSuiteTimeoutSec) =
+proc runSuite(
+    file: string, timeoutSec = DefaultSuiteTimeoutSec, extraCompileFlags = ""
+) =
   ## Compile `file`, then execute it under a wall-clock bound. The compiled
   ## binary is removed afterwards whether the suite passes, fails, or times out.
   let
@@ -76,7 +78,11 @@ proc runSuite(file: string, timeoutSec = DefaultSuiteTimeoutSec) =
   else:
     const devNull = "/dev/null"
   try:
-    exec "nim c --hints:off -o:" & quoteShell(bin) & " " & quoteShell(file)
+    var compileCmd = "nim c --hints:off"
+    if extraCompileFlags.len > 0:
+      compileCmd.add " " & extraCompileFlags
+    compileCmd.add " -o:" & quoteShell(bin) & " " & quoteShell(file)
+    exec compileCmd
     if secs == 0:
       echo "WARNING: " & TimeoutEnvVar & "=0; running " & file & " unbounded"
       exec quoteShell(bin) & " < " & devNull
@@ -96,12 +102,60 @@ proc runSuite(file: string, timeoutSec = DefaultSuiteTimeoutSec) =
     if fileExists(bin):
       rmFile(bin)
 
-proc testSuites(): seq[string] =
-  ## Nim convention: test modules are `tests/t*.nim` (e.g. `test_foo.nim`, `tfoo.nim`).
-  for file in listFiles("tests"):
+proc collectTestFiles(dir: string, excludeIntegration = false): seq[string] =
+  if not dirExists(dir):
+    return
+  for file in listFiles(dir):
     let (_, name, ext) = splitFile(file)
     if ext == ".nim" and name.startsWith("t"):
-      result.add file
+      if not excludeIntegration or not name.endsWith("_integration"):
+        result.add file
+  sort(result)
+
+proc testSuites(): seq[string] =
+  ## Nim convention: test modules are `tests/t*.nim` (e.g. `test_foo.nim`, `tfoo.nim`)
+  ## and optional pure unit suites under `tests/unit/t*.nim`.
+  result = collectTestFiles("tests")
+  result.add collectTestFiles("tests/unit")
+  sort(result)
+
+proc unitTestSuites(): seq[string] =
+  ## Collect pure unit test suites: `tests/unit/t*.nim` if present and non-empty,
+  ## otherwise `tests/t*.nim` excluding `*_integration.nim`.
+  result = collectTestFiles("tests/unit")
+  if result.len == 0:
+    result = collectTestFiles("tests", excludeIntegration = true)
+
+proc runBundledSuites(
+    files: seq[string], bundleName = "megatest", timeoutSec = DefaultSuiteTimeoutSec
+) =
+  ## Bundle unit test suites into a temporary driver and run under `runSuite`.
+  if files.len == 0:
+    quit("ERROR: no unit test suites found in tests/ or tests/unit/", 1)
+  let cacheDir = thisDir() / "nimcache"
+  mkDir(cacheDir)
+  let driver = cacheDir / bundleName & ".nim"
+  var body = ""
+  for file in files:
+    var modPath = file.changeFileExt("").replace('\\', '/')
+    if modPath.startsWith("tests/"):
+      modPath = modPath["tests/".len .. ^1]
+    body.add "import \"" & modPath & "\"\n"
+  let
+    testsDir = thisDir() / "tests"
+    srcDir = thisDir() / "src"
+  var extraFlags = "--path:" & quoteShell(testsDir) & " --path:" & quoteShell(srcDir)
+  {%- if has_c_cpp and (c_binding_strategy | default('none')) == 'headerkit' %}
+  let incDir = thisDir() / "include"
+  extraFlags.add " --cincludes:" & quoteShell(incDir)
+  extraFlags.add " --compile:" & quoteShell(incDir / "{{ package_name }}.c")
+  {%- endif %}
+  writeFile(driver, body)
+  try:
+    runSuite(driver, timeoutSec, extraFlags)
+  finally:
+    if fileExists(driver):
+      rmFile(driver)
 
 # Tasks
 
@@ -109,6 +163,12 @@ task test, "Run test suite (each suite bounded by a wall-clock timeout)":
   try:
     for file in testSuites():
       runSuite(file)
+  finally:
+    pruneTestBinaries()
+
+task testFast, "Bundle pure unit test suites into one binary (bounded timeout)":
+  try:
+    runBundledSuites(unitTestSuites())
   finally:
     pruneTestBinaries()
 {%- if docs_engine == 'starlight' %}

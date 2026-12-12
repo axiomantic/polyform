@@ -122,6 +122,8 @@ just check-protection
 - **Nimble Package Definition**: `{{ package_name }}.nimble`
 - **Tests**: `tests/` (run via `just test` or `nimble test`)
 - **Build & Test Cache Isolation**: Compilation caches are scoped under project-local `nimcache/tests/` via `nim.cfg` and `tests/config.nims` (preventing disk bloat in `~/.cache/nim`), test binaries are auto-pruned upon test completion, and caches can be purged with `just clean-cache`.
+- **Cross-Workspace `ccache` Reuse**: `config.nims`, `.envrc`, and CMake enable `ccache` with `-ffile-prefix-map` and isolated per-workspace `NIMCACHE` (`nimcache/`). Opt out with `CCACHE_DISABLE=1` or `POLYFORM_NO_CCACHE=1`.
+- **Fast Unit Test Bundling (`just test-fast`)**: `nimble testFast` bundles `tests/unit/t*.nim` (if present) or `tests/t*.nim` excluding `*_integration.nim` into one temporary `nimcache/megatest.nim` binary under the same bounded timeout.
 - **Bounded Test Suites**: `nimble test` compiles each suite, then runs it under GNU `timeout --kill-after=10 300` with stdin from `/dev/null`, so a hung suite fails with `TIMEOUT: <suite> exceeded <N>s` instead of stalling CI. Override with `{{ package_name | upper }}_TEST_TIMEOUT=<secs>` (`=0` disables the bound for local debugging). Requires GNU coreutils on PATH (macOS: `brew install coreutils`).
 {%- endif %}
 {%- if has_typescript and (ts_bridge_strategy | default('none')) == 'wasm' %}
@@ -147,6 +149,13 @@ just check-protection
 - **HeaderKit Configuration**: `headerkit.toml`
 - **Bindings Generator**: `scripts/generate_bindings.py`
 - **Tripwire Symbol Verification**: `tests/test_tripwire.nim`
+{%- endif %}
+{%- if has_c_cpp %}
+### Content-Addressed C Archive Cache
+- **Static Archive Builder**: `just build-c-archive` invokes `scripts/build_c_archive.py` to compile heavy vendored C sources once and reuse the resulting `.a` archive across workspaces under `$POLYFORM_C_ARCHIVE_CACHE` (default `~/.cache/polyform-c-archives/{{ repo_name }}`).
+{%- if not has_nim %}
+- **Cross-Workspace `ccache` Reuse**: `.envrc` and CMake configure `ccache` with `-ffile-prefix-map` across checkouts; opt out with `CCACHE_DISABLE=1` or `POLYFORM_NO_CCACHE=1`.
+{%- endif %}
 {%- endif %}
 {%- if ci_gpu_runner == 'krun_apple_silicon' %}
 ### Ephemeral Apple Silicon GPU CI (`gh-krun-runner`) [Experimental / WIP]
