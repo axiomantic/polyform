@@ -710,7 +710,7 @@ ${FAST_HANG_OUT}"
       echo ">>> [TEST] Verifying active onboarding protocol lifecycle & self-destruction..."
       # 1. Run finish-onboarding to test self-destruction and git trailer stamping
       (cd "${DEST}" && just finish-onboarding)
-      test ! -f "${DEST}/ONBOARDING.md"
+      must test ! -f "${DEST}/ONBOARDING.md"
       if grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"; then
         echo "ERROR: AGENTS.md banner was not stripped by finish-onboarding" >&2
         exit 1
@@ -732,7 +732,7 @@ ${FAST_HANG_OUT}"
       # 3. Test --no-commit flag
       PREV_HEAD=$(cd "${DEST}" && git rev-parse HEAD)
       (cd "${DEST}" && just finish-onboarding --no-commit)
-      test ! -f "${DEST}/ONBOARDING.md"
+      must test ! -f "${DEST}/ONBOARDING.md"
       if grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"; then
         echo "ERROR: AGENTS.md banner was not stripped by finish-onboarding --no-commit" >&2
         exit 1
@@ -751,7 +751,7 @@ ${FAST_HANG_OUT}"
 
       # 5. Complete upgrade onboarding and assert upgrade commit message + trailer
       (cd "${DEST}" && just finish-onboarding)
-      test ! -f "${DEST}/ONBOARDING.md"
+      must test ! -f "${DEST}/ONBOARDING.md"
       if grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"; then
         echo "ERROR: AGENTS.md banner was not stripped on final finish-onboarding" >&2
         exit 1
