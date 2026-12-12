@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added cross-directory `ccache` reuse verification (two different directory depths) and `CCACHE_DISABLE=1` negative control to `tests/test_fixtures.sh`.
 
 ### Fixed
-- **Linux CI Portability of `nimble testFast` / C Archive Fixture Checks:** Replaced BSD-only `find -perm +111` with `-perm -u+x` (GNU find rejected it, silently skipping stray test-binary cleanup in `test`/`test-fast` recipes), made the C archive inode/mtime probe try GNU `stat -c` before BSD `stat -f` (GNU `stat -f` reports filesystem status and never detected a rebuild), and made the `testFast` fixture assertions emit explicit `ERROR:` messages instead of exiting silently.
+- **Portable & Self-Describing `testFast`/ccache/C-Archive Fixture Checks:** Replaced BSD-only `find -perm +111` with `-perm -u+x` (GNU find rejects `+111`, which the `|| true` hid), made the C archive inode/mtime probe try GNU `stat -c` before BSD `stat -f`, and made the post-`testFast` assertions in `tests/test_fixtures.sh` emit explicit `ERROR:` messages instead of exiting silently. The generated `megatest.nim` driver is now deleted right after compilation so it cannot outlive a timed-out run. The Linux-only CI failure of the `testFast` stage is still under investigation; these changes do not claim to be its confirmed root-cause fix.
 
 ### Removed
 - **Duplicate Static `template/nim.cfg`:** Removed obsolete `template/nim.cfg` superseded by `template/nim.cfg.jinja`.

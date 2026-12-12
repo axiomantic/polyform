@@ -61,10 +61,15 @@ proc pruneTestBinaries() =
         discard
 
 proc runSuite(
-    file: string, timeoutSec = DefaultSuiteTimeoutSec, extraCompileFlags = ""
+    file: string,
+    timeoutSec = DefaultSuiteTimeoutSec,
+    extraCompileFlags = "",
+    removeSourceAfterCompile = false,
 ) =
   ## Compile `file`, then execute it under a wall-clock bound. The compiled
   ## binary is removed afterwards whether the suite passes, fails, or times out.
+  ## With `removeSourceAfterCompile` the generated source is deleted as soon as
+  ## it is compiled, so it cannot outlive a killed or timed-out run.
   let
     secs = suiteTimeoutSec(timeoutSec)
     limiter =
@@ -83,6 +88,8 @@ proc runSuite(
       compileCmd.add " " & extraCompileFlags
     compileCmd.add " -o:" & quoteShell(bin) & " " & quoteShell(file)
     exec compileCmd
+    if removeSourceAfterCompile and fileExists(file):
+      rmFile(file)
     if secs == 0:
       echo "WARNING: " & TimeoutEnvVar & "=0; running " & file & " unbounded"
       exec quoteShell(bin) & " < " & devNull
@@ -152,7 +159,7 @@ proc runBundledSuites(
   {%- endif %}
   writeFile(driver, body)
   try:
-    runSuite(driver, timeoutSec, extraFlags)
+    runSuite(driver, timeoutSec, extraFlags, removeSourceAfterCompile = true)
   finally:
     if fileExists(driver):
       rmFile(driver)

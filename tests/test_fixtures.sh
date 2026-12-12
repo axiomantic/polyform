@@ -2,6 +2,11 @@
 # tests/test_fixtures.sh - Polyform Composable Matrix Fixture Verification Harness
 set -euo pipefail
 
+# must <command...>: run an assertion, naming the failed command on stderr.
+must() {
+  "$@" || { echo "ERROR: assertion failed: $*" >&2; exit 1; }
+}
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
@@ -638,7 +643,7 @@ ${FAST_HANG_OUT}"
     if [[ "${HAS_TYPESCRIPT}" == "true" && "${TS_BRIDGE}" == "wasm" ]]; then
       echo ">>> [BUILD] Compiling WASM module..."
       (cd "${DEST}" && bash scripts/compile_wasm.sh)
-      test -f "${DEST}/dist/${PKG_SLUG}.wasm"
+      must test -f "${DEST}/dist/${PKG_SLUG}.wasm"
       (cd "${DEST}" && npx vitest run)
     elif [[ "${HAS_TYPESCRIPT}" == "true" ]]; then
       (cd "${DEST}" && npx vitest run)
@@ -649,7 +654,7 @@ ${FAST_HANG_OUT}"
     if [[ "${HAS_C_CPP}" == "true" && "${C_BINDING}" == "headerkit" ]]; then
       echo ">>> [TEST] Verifying C ABI & HeaderKit tripwire..."
       # Tripwire test runs as part of nimble test in tests/test_tripwire.nim
-      test -f "${DEST}/tests/test_tripwire.nim"
+      must test -f "${DEST}/tests/test_tripwire.nim"
     fi
     if [[ "${HAS_C_CPP}" == "true" ]]; then
       echo ">>> [TEST] Verifying content-addressed static C archive cache across directory depths..."
@@ -660,7 +665,7 @@ ${FAST_HANG_OUT}"
       uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${ARC_DIR_B}"
 
       A1=$(cd "${ARC_DIR_A}" && POLYFORM_C_ARCHIVE_CACHE="${ARCHIVE_CACHE}" just build-c-archive)
-      test -s "${A1}"
+      must test -s "${A1}"
       STAT_A1=$(stat -c "%i %Y" "${A1}" 2>/dev/null || stat -f "%i %m" "${A1}")
 
       A2=$(cd "${ARC_DIR_B}" && POLYFORM_C_ARCHIVE_CACHE="${ARCHIVE_CACHE}" just build-c-archive)
@@ -696,8 +701,8 @@ ${FAST_HANG_OUT}"
     if [[ "${DOCS_ENGINE}" == "starlight" ]]; then
       echo ">>> [TEST] Verifying documentation build for ${FIXTURE} (starlight)..."
       (cd "${DEST}" && just docs-build)
-      test -d "${DEST}/docs/dist"
-      test -f "${DEST}/docs/dist/index.html"
+      must test -d "${DEST}/docs/dist"
+      must test -f "${DEST}/docs/dist/index.html"
       echo ">>> [TEST] Documentation build passed and generated docs/dist."
     fi
 
@@ -718,11 +723,11 @@ ${FAST_HANG_OUT}"
 
       # 2. Test upgrade re-arming with rich playbook generation
       (cd "${DEST}" && python3 scripts/onboard.py rearm --from v0.6.0 --to v0.7.0)
-      test -f "${DEST}/ONBOARDING.md"
-      grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"
-      grep -q "v0.6.0 -> v0.7.0" "${DEST}/ONBOARDING.md"
-      grep -q "Copier Working Tree Delta & Status" "${DEST}/ONBOARDING.md"
-      grep -q "Apple Silicon GPU Runner" "${DEST}/ONBOARDING.md"
+      must test -f "${DEST}/ONBOARDING.md"
+      must grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"
+      must grep -q "v0.6.0 -> v0.7.0" "${DEST}/ONBOARDING.md"
+      must grep -q "Copier Working Tree Delta & Status" "${DEST}/ONBOARDING.md"
+      must grep -q "Apple Silicon GPU Runner" "${DEST}/ONBOARDING.md"
 
       # 3. Test --no-commit flag
       PREV_HEAD=$(cd "${DEST}" && git rev-parse HEAD)
@@ -741,8 +746,8 @@ ${FAST_HANG_OUT}"
       # 4. Simulate a real upgrade delta in .copier-answers.yml and re-arm
       (cd "${DEST}" && sed -i '' -e 's/^_commit:.*/_commit: v0.7.0/' .copier-answers.yml 2>/dev/null || sed -i -e 's/^_commit:.*/_commit: v0.7.0/' .copier-answers.yml)
       (cd "${DEST}" && python3 scripts/onboard.py rearm --from v0.6.0 --to v0.7.0)
-      test -f "${DEST}/ONBOARDING.md"
-      grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"
+      must test -f "${DEST}/ONBOARDING.md"
+      must grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"
 
       # 5. Complete upgrade onboarding and assert upgrade commit message + trailer
       (cd "${DEST}" && just finish-onboarding)
@@ -778,7 +783,7 @@ ${FAST_HANG_OUT}"
       fi
       # Verify clean-cache recipe works
       (cd "${DEST}" && just clean-cache)
-      test ! -d "${DEST}/nimcache"
+      must test ! -d "${DEST}/nimcache"
     fi
 
     if [[ ("${FIXTURE}" == "fixture-pure-nim" || "${FIXTURE}" == "fixture-nim-c") ]] && command -v ccache >/dev/null 2>&1; then
