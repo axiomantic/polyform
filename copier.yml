@@ -198,6 +198,7 @@ _exclude:
   - "{% if not has_nim %}src{% endif %}"
   - "{% if not has_nim and not has_typescript and not (has_c_cpp and (c_binding_strategy | default('none')) == 'headerkit') %}tests{% endif %}"
   - "{% if not has_nim %}/nim.cfg{% endif %}"
+  - "{% if not has_nim %}/config.nims{% endif %}"
   - "{% if not has_nim %}tests/config.nims{% endif %}"
   - "{% if not has_nim %}tests/test_{{ package_name }}.nim{% endif %}"
 

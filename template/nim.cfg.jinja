@@ -16,5 +16,8 @@
 # Utilize all available CPU cores for the C compiler backend
 --parallelBuild:0
 
+# Resolve imports from src/ across all entry points
+--path:"src"
+
 # Project-scoped build cache (prevents cache leakage into ~/.cache/nim)
 --nimcache:"nimcache/$projectName"

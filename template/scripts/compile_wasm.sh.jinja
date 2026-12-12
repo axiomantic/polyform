@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 
 mkdir -p "${ROOT_DIR}/dist"
 
@@ -25,6 +25,7 @@ elif command -v clang >/dev/null 2>&1 && clang --print-targets 2>&1 | grep -q wa
     --nimcache:"${ROOT_DIR}/nimcache_wasm" \
     "${ROOT_DIR}/src/{{ package_name }}.nim" 2>/dev/null; then
     clang --target=wasm32 -nostdlib -Wl,--no-entry -Wl,--export-all \
+      -ffile-prefix-map="${ROOT_DIR}=/{{ package_name }}" \
       -o "${ROOT_DIR}/dist/{{ package_name }}.wasm" \
       "${ROOT_DIR}"/nimcache_wasm/*.c 2>/dev/null && COMPILED=1 || true
   fi

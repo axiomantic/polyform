@@ -147,6 +147,7 @@ for FIXTURE in "${FIXTURES[@]}"; do
   test -f "${DEST}/.momus.yaml"
   test -f "${DEST}/.github/renovate.json"
   test -f "${DEST}/.envrc"
+  grep -q "WORKSPACE_HASH=" "${DEST}/.envrc"
   grep -q "CACHE_ROOT=" "${DEST}/.envrc"
   grep -q "^\.\*$" "${DEST}/.gitignore"
   grep -q "^!\.gitignore$" "${DEST}/.gitignore"
@@ -155,7 +156,7 @@ for FIXTURE in "${FIXTURES[@]}"; do
 
   # Facet-specific .envrc controls
   if [[ "${HAS_NIM}" == "true" ]]; then
-    grep -q "NIMCACHE=" "${DEST}/.envrc"
+    grep -q 'NIMCACHE="\$PROJECT_ROOT/nimcache"' "${DEST}/.envrc"
   else
     test $(grep -c "NIMCACHE=" "${DEST}/.envrc") -eq 0
   fi
@@ -171,7 +172,8 @@ for FIXTURE in "${FIXTURES[@]}"; do
     test $(grep -c "node_modules/.bin" "${DEST}/.envrc") -eq 0
   fi
   if [[ "${HAS_C_CPP}" == "true" || "${HAS_NIM}" == "true" ]]; then
-    grep -q "CCACHE_BASEDIR" "${DEST}/.envrc"
+    grep -q 'CCACHE_BASEDIR="\$PROJECT_ROOT"' "${DEST}/.envrc"
+    grep -q "CCACHE_NOHASHDIR=1" "${DEST}/.envrc"
   else
     test $(grep -c "CCACHE_BASEDIR" "${DEST}/.envrc") -eq 0
   fi
@@ -288,6 +290,7 @@ assert "pull_request" in rule_types, "Missing pull_request rule"
   if [[ "${HAS_NIM}" == "false" ]]; then
     test ! -f "${DEST}/${PKG_SLUG}.nimble"
     test ! -f "${DEST}/nim.cfg"
+    test ! -f "${DEST}/config.nims"
     test ! -d "${DEST}/src"
     NIM_LEAK=$(find "${DEST}" -maxdepth 3 \( -name "*.nim" -o -name "*.nimble" \) | grep -v ".git" || true)
     if [[ -n "${NIM_LEAK}" ]]; then
@@ -298,6 +301,8 @@ assert "pull_request" in rule_types, "Missing pull_request rule"
   else
     test -f "${DEST}/${PKG_SLUG}.nimble"
     test -f "${DEST}/nim.cfg"
+    test -f "${DEST}/config.nims"
+    grep -q "ffile-prefix-map" "${DEST}/config.nims"
     test -d "${DEST}/src"
     test -f "${DEST}/tests/test_${PKG_SLUG}.nim"
     grep -q "Nimony 3.0 Compatibility Check" "${DEST}/.github/workflows/ci.yml"
@@ -665,6 +670,54 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
       # Verify clean-cache recipe works
       (cd "${DEST}" && just clean-cache)
       test ! -d "${DEST}/nimcache"
+    fi
+
+    if [[ ("${FIXTURE}" == "fixture-pure-nim" || "${FIXTURE}" == "fixture-nim-c") ]] && command -v ccache >/dev/null 2>&1; then
+      echo ">>> [TEST] Verifying cross-directory ccache reuse & CCACHE_DISABLE=1 negative control for ${FIXTURE}..."
+      CC_DIR_A="${FIXTURE_DIR}/ccache-a/${FIXTURE}"
+      CC_DIR_B="${FIXTURE_DIR}/deep/ccache-b/${FIXTURE}"
+      CC_STORE="${FIXTURE_DIR}/ccache-store-${FIXTURE}"
+      mkdir -p "${CC_STORE}"
+      uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${CC_DIR_A}"
+      uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${CC_DIR_B}"
+
+      CCACHE_DIR="${CC_STORE}" ccache -z >/dev/null
+      (
+        cd "${CC_DIR_A}"
+        env -u CCACHE_BASEDIR -u CCACHE_NOHASHDIR -u CCACHE_SLOPPINESS -u CCACHE_DISABLE -u POLYFORM_NO_CCACHE \
+          CCACHE_DIR="${CC_STORE}" nimble test
+      )
+      STATS_A="$(CCACHE_DIR="${CC_STORE}" ccache --print-stats)"
+      MISSES_A="$(awk '/^cache_miss\t/ { print $2 + 0 }' <<< "${STATS_A}")"
+      HITS_A="$(awk '/^(direct_cache_hit|preprocessed_cache_hit|cache_hit_direct|cache_hit_preprocessed)\t/ { sum += $2 } END { print sum + 0 }' <<< "${STATS_A}")"
+      if [[ "${MISSES_A}" -le 0 ]]; then
+        echo "ERROR: expected ccache misses > 0 after cold build in ${CC_DIR_A}, got ${MISSES_A}" >&2
+        echo "${STATS_A}" >&2
+        exit 1
+      fi
+
+      (
+        cd "${CC_DIR_B}"
+        env -u CCACHE_BASEDIR -u CCACHE_NOHASHDIR -u CCACHE_SLOPPINESS -u CCACHE_DISABLE -u POLYFORM_NO_CCACHE \
+          CCACHE_DIR="${CC_STORE}" nimble test
+      )
+      STATS_B="$(CCACHE_DIR="${CC_STORE}" ccache --print-stats)"
+      HITS_B="$(awk '/^(direct_cache_hit|preprocessed_cache_hit|cache_hit_direct|cache_hit_preprocessed)\t/ { sum += $2 } END { print sum + 0 }' <<< "${STATS_B}")"
+      echo ">>> [TEST] ${FIXTURE} cross-directory ccache stats: misses_A=${MISSES_A}, hits_A=${HITS_A}, hits_B=${HITS_B}"
+      if [[ "${HITS_B}" -le "${HITS_A}" ]]; then
+        echo "ERROR: cross-directory ccache hits did not increase (hits_A=${HITS_A}, hits_B=${HITS_B})" >&2
+        echo "${STATS_B}" >&2
+        exit 1
+      fi
+
+      # Negative control: CCACHE_DISABLE=1 compiles and passes cleanly without ccache
+      (
+        cd "${CC_DIR_B}"
+        just clean-cache
+        env -u CCACHE_BASEDIR -u CCACHE_NOHASHDIR -u CCACHE_SLOPPINESS -u POLYFORM_NO_CCACHE \
+          CCACHE_DISABLE=1 nimble test
+      )
+      rm -rf "${FIXTURE_DIR}/ccache-a" "${FIXTURE_DIR}/deep" "${CC_STORE}"
     fi
 
     echo ">>> [TEST] ${FIXTURE} test suites passed 100% green."

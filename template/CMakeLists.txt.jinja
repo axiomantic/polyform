@@ -1,7 +1,27 @@
 cmake_minimum_required(VERSION 3.18)
 {% if has_embedded -%}
 project({{ package_name }} LANGUAGES C)
+{%- else -%}
+project({{ package_name }}_ext LANGUAGES C)
+{%- endif %}
 
+if(NOT "$ENV{CCACHE_DISABLE}" STREQUAL "1" AND NOT "$ENV{POLYFORM_NO_CCACHE}" STREQUAL "1")
+  if(NOT CMAKE_C_COMPILER_LAUNCHER)
+    find_program(CCACHE_PROGRAM ccache)
+    if(CCACHE_PROGRAM)
+      set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+      if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+      endif()
+    endif()
+  endif()
+endif()
+
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  add_compile_options("-ffile-prefix-map=${CMAKE_SOURCE_DIR}=/{{ package_name }}")
+endif()
+
+{% if has_embedded -%}
 # Standalone Embedded / Zephyr / RTOS integration
 find_program(NIM_EXECUTABLE NAMES nim REQUIRED)
 
@@ -28,8 +48,6 @@ target_include_directories({{ package_name }} PUBLIC
   "${NIM_C_OUT_DIR}"
 )
 {% else -%}
-project({{ package_name }}_ext LANGUAGES C)
-
 find_program(NIM_EXECUTABLE NAMES nim REQUIRED)
 
 set(NIM_SRC "${CMAKE_CURRENT_SOURCE_DIR}/src/{{ package_name }}.nim")

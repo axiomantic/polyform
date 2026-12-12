@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Universal Cross-Directory `ccache`, `-ffile-prefix-map`, and Strand-Safe `NIMCACHE` Isolation:**
+  - Added `template/config.nims.jinja` (excluded for non-Nim projects via `copier.yml`) to auto-detect standard `ccache` wrapper directories, apply `-ffile-prefix-map` from the physical project root to `/{{ package_name }}`, and populate `CCACHE_BASEDIR`, `CCACHE_NOHASHDIR`, and `CCACHE_SLOPPINESS` even outside `direnv` sessions (honoring `CCACHE_DISABLE=1` and `POLYFORM_NO_CCACHE=1`).
+  - Added `ccache` launcher detection and `-ffile-prefix-map` compile options to `template/CMakeLists.txt.jinja` and `-ffile-prefix-map` with canonical physical `ROOT_DIR` (`pwd -P`) to `template/scripts/compile_wasm.sh.jinja`.
+  - Added `--path:"src"` to `template/nim.cfg.jinja` and resolved canonical `parentDir(thisDir())` paths in `template/tests/config.nims.jinja`.
+  - Updated `template/.envrc.jinja` to resolve canonical physical `PROJECT_ROOT` (`pwd -P`), scope `CACHE_ROOT` by a 12-char `WORKSPACE_HASH`, isolate `NIMCACHE` to `$PROJECT_ROOT/nimcache`, configure `CCACHE_BASEDIR="$PROJECT_ROOT"` with `ccache` `PATH_add` discovery, and export `-ffile-prefix-map` in `CFLAGS`/`CXXFLAGS` idempotently.
+  - Added cross-directory `ccache` reuse verification (two different directory depths) and `CCACHE_DISABLE=1` negative control to `tests/test_fixtures.sh`.
+
+### Removed
+- **Duplicate Static `template/nim.cfg`:** Removed obsolete `template/nim.cfg` superseded by `template/nim.cfg.jinja`.
+
 ## [0.7.0] - 2026-11-14
 
 ### Added
