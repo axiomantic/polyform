@@ -144,6 +144,9 @@ for FIXTURE in "${FIXTURES[@]}"; do
   fi
 
   uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${DEST}"
+  # Hermetic repo-local git identity: CI runners have no global user.name/user.email.
+  git -C "${DEST}" config user.name "Polyform Fixture"
+  git -C "${DEST}" config user.email "fixture@polyform.invalid"
 
   echo ">>> [VERIFY] Checking universal configuration files and hooks..."
   test -f "${DEST}/.copier-answers.yml"

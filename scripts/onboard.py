@@ -15,6 +15,7 @@ import datetime
 import os
 import re
 import subprocess
+import sys
 
 BANNER_START = "<!-- POLYFORM_ONBOARDING_START -->"
 BANNER_END = "<!-- POLYFORM_ONBOARDING_END -->"
@@ -243,11 +244,24 @@ def finish_onboarding(repo_root: str, no_commit: bool = False) -> None:
         f"Polyform-Onboarded-At: {timestamp}\n"
     )
 
-    subprocess.run(
-        ["git", "commit", "-m", commit_msg],
-        cwd=repo_root,
-        check=True,
-    )
+    try:
+        subprocess.run(
+            ["git", "commit", "-m", commit_msg],
+            cwd=repo_root,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        print(
+            "Error: `git commit` failed (exit "
+            f"{exc.returncode}). Onboarding files were cleaned and changes are staged.\n"
+            "If git reported an unknown author identity, run:\n"
+            '  git config user.name "Your Name"\n'
+            '  git config user.email "you@example.com"\n'
+            "then rerun `just finish-onboarding`, or use `just finish-onboarding --no-commit` "
+            "and commit manually.",
+            file=sys.stderr,
+        )
+        sys.exit(exc.returncode or 1)
     print(f"Successfully finished onboarding. Provenance trailer stamped:\n  Polyform-Template-Ref: {ref}\n  Polyform-Onboarded-At: {timestamp}")
 
 
