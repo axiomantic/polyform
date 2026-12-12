@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-12
+
 ### Added
 - **Fast Unit-Test Bundler (`nimble testFast` / `just test-fast`) & Content-Addressed Static C Archive Cache:**
   - Extended `template/{{ package_name }}.nimble.jinja` to discover `tests/unit/t*.nim` alongside `tests/t*.nim`, factored `extraCompileFlags` into `runSuite` (preserving bounded timeouts without duplicating timeout logic), and added `unitTestSuites()`, `runBundledSuites()`, and `task testFast` (`just test-fast` in `template/justfile.jinja`).
