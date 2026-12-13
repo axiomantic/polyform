@@ -535,6 +535,37 @@ FORCE_ENV="$(echo "${PKG_SLUG}" | tr '[:lower:]' '[:upper:]')_FORCE_PORTABLE_TIM
           echo "ERROR: ${FORCE_ENV}=1 did not build the portable runner (GNU timeout still used?)" >&2
           exit 1
         fi
+        # Concurrent forced-portable runs share nimcache/tools; both must pass
+        # and no temp helper may be left behind (atomic publish).
+        (cd "${DEST}" && env "${FORCE_ENV}=1" nimble test >/tmp/pf-a.$$ 2>&1) &
+        PF_A=$!
+        (cd "${DEST}" && env "${FORCE_ENV}=1" nimble test >/tmp/pf-b.$$ 2>&1) &
+        PF_B=$!
+        PF_RC=0
+        wait "${PF_A}" || PF_RC=1
+        wait "${PF_B}" || PF_RC=1
+        if [[ "${PF_RC}" -ne 0 ]]; then
+          echo "ERROR: concurrent forced-portable nimble test runs failed:" >&2
+          cat /tmp/pf-a.$$ /tmp/pf-b.$$ >&2
+          exit 1
+        fi
+        rm -f /tmp/pf-a.$$ /tmp/pf-b.$$
+        for BAD_SECS in abc 0 -5; do
+          set +e
+          BAD_HELPER_OUT=$("${DEST}"/nimcache/tools/bounded_run* "${BAD_SECS}" x true 2>&1)
+          BAD_HELPER_RC=$?
+          set -e
+          if [[ "${BAD_HELPER_RC}" -ne 2 ]] || ! grep -q "must be a positive integer" <<< "${BAD_HELPER_OUT}"; then
+            echo "ERROR: bounded_run accepted <secs>='${BAD_SECS}' (rc=${BAD_HELPER_RC}): ${BAD_HELPER_OUT}" >&2
+            exit 1
+          fi
+        done
+        PF_STRAY=$(find "${DEST}/nimcache/tools" -type f ! -name 'bounded_run' ! -name 'bounded_run.exe' 2>/dev/null || true)
+        if [[ -n "${PF_STRAY}" ]]; then
+          echo "ERROR: stray files in nimcache/tools after concurrent runs:" >&2
+          echo "${PF_STRAY}" >&2
+          exit 1
+        fi
       fi
       # Negative control 1: a hanging suite must be killed and reported, not stall.
       # It also reads stdin, which must be the null device (EOF, never a TTY block).

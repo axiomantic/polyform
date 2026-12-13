@@ -63,15 +63,36 @@ proc portableRunner(): string =
   result = dir / "bounded_run" & ExeExt
   if not portableRunnerBuilt:
     mkDir dir
-    let (output, code) =
-      gorgeEx("nim c --hints:off -o:" & quoteShell(result) & " " & quoteShell(src))
-    if code != 0:
-      quit(
-        "ERROR: cannot build the portable bounded runner " & src &
-          "; refusing to run test suites unbounded (install GNU coreutils, or set " &
-          TimeoutEnvVar & "=0 to opt out for local debugging)\n" & output,
-        1,
-      )
+    # Build under a unique name, then rename into place: concurrent nimble runs
+    # (e.g. `just test` + `just test-fast`) never see a half-written binary.
+    # NimScript has no pid/clock: take a per-process token from the shell
+    # (`$$` is the pid of that shell; cmd.exe's %RANDOM% on Windows).
+    when defined(windows):
+      const tokenCmd = "echo %RANDOM%%RANDOM%%RANDOM%"
+    else:
+      const tokenCmd = "echo $$"
+    let
+      token = gorgeEx(tokenCmd).output.strip()
+      tmp = dir / ("bounded_run_" & token & ExeExt)
+    try:
+      let (output, code) =
+        gorgeEx("nim c --hints:off -o:" & quoteShell(tmp) & " " & quoteShell(src))
+      if code != 0:
+        quit(
+          "ERROR: cannot build the portable bounded runner " & src &
+            "; refusing to run test suites unbounded (install GNU coreutils, or set " &
+            TimeoutEnvVar & "=0 to opt out for local debugging)\n" & output,
+          1,
+        )
+      try:
+        mvFile(tmp, result)
+      except OSError:
+        # Windows cannot replace a running binary; the existing one is equivalent.
+        if not fileExists(result):
+          quit("ERROR: cannot install the portable bounded runner at " & result, 1)
+    finally:
+      if fileExists(tmp):
+        rmFile(tmp)
     portableRunnerBuilt = true
 
 proc pruneTestBinaries() =

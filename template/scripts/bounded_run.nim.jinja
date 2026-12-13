@@ -40,9 +40,14 @@ proc nullStdin() =
 proc main() =
   if paramCount() != 3:
     quit("usage: bounded_run <secs> <label> <exe>", 2)
-  let
+  var secs = 0
+  try:
     secs = parseInt(paramStr(1))
-    label = paramStr(2)
+  except ValueError:
+    discard
+  if secs <= 0:
+    quit("ERROR: bounded_run: <secs> must be a positive integer", 2)
+  let label = paramStr(2)
   nullStdin()
   let p = startProcess(paramStr(3), options = {poParentStreams})
   # Poll rather than waitForExit(timeout): on POSIX that kills the child itself
