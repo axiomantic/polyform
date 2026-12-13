@@ -7,6 +7,16 @@ must() {
   "$@" || { echo "ERROR: assertion failed: $*" >&2; exit 1; }
 }
 
+# init_fixture_git <dir>: set hermetic repo-local git identity and an empty
+# baseline commit so HEAD exists (Nimble 0.16+ fails readPackageInfo on unborn
+# git repos) while leaving scaffolded files unstaged for onboarding checks.
+init_fixture_git() {
+  local dir="$1"
+  git -C "${dir}" config user.name "Polyform Fixture"
+  git -C "${dir}" config user.email "fixture@polyform.invalid"
+  git -C "${dir}" commit --allow-empty -q -m "chore: initial fixture baseline"
+}
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
@@ -144,9 +154,7 @@ for FIXTURE in "${FIXTURES[@]}"; do
   fi
 
   uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${DEST}"
-  # Hermetic repo-local git identity: CI runners have no global user.name/user.email.
-  git -C "${DEST}" config user.name "Polyform Fixture"
-  git -C "${DEST}" config user.email "fixture@polyform.invalid"
+  init_fixture_git "${DEST}"
 
   echo ">>> [VERIFY] Checking universal configuration files and hooks..."
   test -f "${DEST}/.copier-answers.yml"
@@ -877,7 +885,9 @@ ${FAST_HANG_OUT}"
       CC_STORE="${FIXTURE_DIR}/ccache-store-${FIXTURE}"
       mkdir -p "${CC_STORE}"
       uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${CC_DIR_A}"
+      init_fixture_git "${CC_DIR_A}"
       uvx copier copy "${COPIER_ARGS[@]}" "${REPO_ROOT}" "${CC_DIR_B}"
+      init_fixture_git "${CC_DIR_B}"
 
       CCACHE_DIR="${CC_STORE}" ccache -z >/dev/null
       (
