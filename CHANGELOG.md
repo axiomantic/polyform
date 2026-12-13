@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-13
+
 ### Fixed
 - `tests/test_fixtures.sh` now creates an empty baseline git commit (`git commit --allow-empty`) alongside the repo-local git identity in fixture checkouts (including the cross-directory `ccache` clones) so Nimble 0.16.x (shipped with Nim 2.2.6) does not fail `readPackageInfo` with `Failed to get VCS revision of your project!` on unborn git repositories while keeping scaffolded files unstaged for onboarding checks.
 - Forced-portable `nimble test` crashed on Nim 2.4.x with `vm.nim(1613, 15) `savedPC < 0`` (NimScript VM assertion) because `runSuite` used an early `return` inside its `try/finally`; the branches are now an `if/elif/else` chain with identical behavior. Reproduced and verified locally on Nim 2.4.2 and 2.2.12 (macOS arm64); 2.2.6 and 2.0.x have no macOS arm64 binaries so they are covered only by CI. Polyform CI gains a `fixture-pure-nim` job on Nim 2.2.6 (new, unrun until pushed).
