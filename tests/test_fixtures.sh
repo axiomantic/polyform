@@ -520,13 +520,29 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
         exit 1
       fi
 
+FORCE_ENV="$(echo "${PKG_SLUG}" | tr '[:lower:]' '[:upper:]')_FORCE_PORTABLE_TIMEOUT"
+      # Every control runs twice: with GNU timeout (when present) and with the
+      # portable scripts/bounded_run.nim fallback forced (FORCE_PORTABLE=1).
+      for FORCE_PORTABLE in 0 1; do
+      if [[ "${FORCE_PORTABLE}" == "1" ]]; then
+        rm -f "${DEST}/nimcache/tools/bounded_run" "${DEST}/nimcache/tools/bounded_run.exe"
+        PORTABLE_OUT=$(cd "${DEST}" && env "${FORCE_ENV}=1" nimble test 2>&1) || {
+          echo "ERROR: nimble test failed under ${FORCE_ENV}=1:" >&2
+          echo "${PORTABLE_OUT}" >&2
+          exit 1
+        }
+        if ! ls "${DEST}"/nimcache/tools/bounded_run* >/dev/null 2>&1; then
+          echo "ERROR: ${FORCE_ENV}=1 did not build the portable runner (GNU timeout still used?)" >&2
+          exit 1
+        fi
+      fi
       # Negative control 1: a hanging suite must be killed and reported, not stall.
       # It also reads stdin, which must be the null device (EOF, never a TTY block).
       HANG_SUITE="${DEST}/tests/test_zz_hang.nim"
       printf 'import std/os\ndiscard stdin.readAll()\nwhile true:\n  sleep(100)\n' > "${HANG_SUITE}"
       HANG_START=$(date +%s)
       set +e
-      HANG_OUT=$(cd "${DEST}" && env "${TIMEOUT_ENV}=3" nimble test 2>&1)
+      HANG_OUT=$(cd "${DEST}" && env "${FORCE_ENV}=${FORCE_PORTABLE}" "${TIMEOUT_ENV}=3" nimble test 2>&1)
       HANG_RC=$?
       set -e
       HANG_ELAPSED=$(( $(date +%s) - HANG_START ))
@@ -552,7 +568,7 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
       FAIL_SUITE="${DEST}/tests/tzz_fail.nim"
       printf 'quit(1)\n' > "${FAIL_SUITE}"
       set +e
-      FAIL_OUT=$(cd "${DEST}" && env "${TIMEOUT_ENV}=3" nimble test 2>&1)
+      FAIL_OUT=$(cd "${DEST}" && env "${FORCE_ENV}=${FORCE_PORTABLE}" "${TIMEOUT_ENV}=3" nimble test 2>&1)
       FAIL_RC=$?
       set -e
       rm -f "${FAIL_SUITE}"
@@ -576,7 +592,7 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
 
       # Negative control 3: a malformed override is rejected, never silently ignored.
       set +e
-      BAD_OUT=$(cd "${DEST}" && env "${TIMEOUT_ENV}=abc" nimble test 2>&1)
+      BAD_OUT=$(cd "${DEST}" && env "${FORCE_ENV}=${FORCE_PORTABLE}" "${TIMEOUT_ENV}=abc" nimble test 2>&1)
       BAD_RC=$?
       set -e
       if [[ "${BAD_RC}" -eq 0 ]] || ! grep -q "ERROR: ${TIMEOUT_ENV}='abc' is not an integer" <<< "${BAD_OUT}"; then
@@ -584,7 +600,8 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
         echo "${BAD_OUT}" >&2
         exit 1
       fi
-      echo ">>> [TEST] Bounded test runner enforced timeout (${HANG_ELAPSED}s) and rejected bad override."
+      echo ">>> [TEST] Bounded test runner enforced timeout (${HANG_ELAPSED}s) and rejected bad override (force-portable=${FORCE_PORTABLE})."
+      done
 
       echo ">>> [TEST] Verifying nimble testFast / just test-fast bundling & timeout contract..."
       assert_no_megatest() {
@@ -620,7 +637,7 @@ for wf in glob.glob("'"${DEST}"'/.github/workflows/*.yml"):
 
       printf 'import std/os\ndiscard stdin.readAll()\nwhile true:\n  sleep(100)\n' > "${DEST}/tests/unit/test_zz_hang.nim"
       set +e
-      FAST_HANG_OUT=$(cd "${DEST}" && env "${TIMEOUT_ENV}=3" nimble testFast 2>&1)
+      FAST_HANG_OUT=$(cd "${DEST}" && env "${FORCE_ENV}=${FORCE_PORTABLE}" "${TIMEOUT_ENV}=3" nimble testFast 2>&1)
       FAST_HANG_RC=$?
       set -e
       rm -rf "${DEST}/tests/unit"
@@ -639,6 +656,31 @@ ${FAST_HANG_OUT}"
       if [[ -n "${LEFTOVER_FAST_BINS}" ]]; then
         echo "ERROR: compiled binaries left in nimcache/bin after nimble testFast timeout:" >&2
         echo "${LEFTOVER_FAST_BINS}" >&2
+        exit 1
+      fi
+      # Same contract under the forced portable runner.
+      mkdir -p "${DEST}/tests/unit"
+      printf 'import std/unittest\nsuite "unit sample":\n  test "passes":\n    check true\n' > "${DEST}/tests/unit/test_unit_sample.nim"
+      if ! (cd "${DEST}" && env "${FORCE_ENV}=1" nimble testFast); then
+        echo "ERROR: nimble testFast failed under ${FORCE_ENV}=1" >&2
+        exit 1
+      fi
+      printf 'import std/os\ndiscard stdin.readAll()\nwhile true:\n  sleep(100)\n' > "${DEST}/tests/unit/test_zz_hang.nim"
+      set +e
+      PFAST_OUT=$(cd "${DEST}" && env "${FORCE_ENV}=1" "${TIMEOUT_ENV}=3" nimble testFast 2>&1)
+      PFAST_RC=$?
+      set -e
+      rm -rf "${DEST}/tests/unit"
+      if [[ "${PFAST_RC}" -eq 0 ]] || ! grep -q "^TIMEOUT: .*exceeded 3s$" <<< "${PFAST_OUT}"; then
+        echo "ERROR: forced-portable nimble testFast did not time out with a TIMEOUT line (rc=${PFAST_RC}):" >&2
+        echo "${PFAST_OUT}" >&2
+        exit 1
+      fi
+      assert_no_megatest "after forced-portable nimble testFast timeout"
+      PFAST_BINS=$(find "${DEST}/nimcache/bin" -type f 2>/dev/null || true)
+      if [[ -n "${PFAST_BINS}" ]]; then
+        echo "ERROR: compiled binaries left in nimcache/bin after forced-portable testFast:" >&2
+        echo "${PFAST_BINS}" >&2
         exit 1
       fi
       echo ">>> [TEST] nimble testFast verified (bundling, tests/unit/ discovery, and timeout)."

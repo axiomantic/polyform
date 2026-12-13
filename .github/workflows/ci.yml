@@ -60,3 +60,36 @@ jobs:
           echo "$HOME/.nimble/bin" >> $GITHUB_PATH
       - name: Verify fixture ${{ matrix.fixture }}
         run: bash tests/test_fixtures.sh ${{ matrix.fixture }} all
+
+  fixture-macos-no-gnu-timeout:
+    # One fixture on one mac runner, deliberately WITHOUT coreutils, so the
+    # portable bounded runner (no gtimeout on PATH) is exercised for real.
+    name: Fixture (fixture-pure-nim, macOS, no GNU timeout)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: extractions/setup-just@v2
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: stable
+          parent-nim-install-directory: ${{ runner.temp }}
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install nph and tools
+        run: |
+          nimble install -y nph@0.7.0
+          echo "$HOME/.nimble/bin" >> $GITHUB_PATH
+      - name: Assert no GNU timeout on PATH
+        run: |
+          ! command -v gtimeout && ! command -v timeout
+      - name: Verify fixture-pure-nim
+        run: bash tests/test_fixtures.sh fixture-pure-nim test

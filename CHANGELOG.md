@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `nimble test` / `testFast` no longer hard-fail on hosts without GNU `timeout`/`gtimeout` (stock `macos-*` runners, Windows); they fall back to a portable bounded runner instead of refusing to run. Verified locally on macOS with `gtimeout` hidden from PATH; the macOS CI job is new and unrun until pushed, and the Windows path is only cross-compile checked, never run.
+
+### Added
+- `template/scripts/bounded_run.nim.jinja` (Nim-only): portable `std/osproc` runner with null stdin, SIGTERM then kill after a 10s grace, exit 124 and the same `TIMEOUT: <suite> exceeded <N>s` report. GNU `timeout` is still preferred when present.
+- `<PACKAGE>_FORCE_PORTABLE_TIMEOUT=1` forces the portable runner; `tests/test_fixtures.sh` exercises it on every Nim fixture, and CI runs `fixture-pure-nim` on `macos-latest` without coreutils.
+
 ## [0.8.0] - 2026-12-12
 
 ### Added
