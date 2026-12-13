@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Forced-portable `nimble test` crashed on Nim 2.4.x with `vm.nim(1613, 15) `savedPC < 0`` (NimScript VM assertion) because `runSuite` used an early `return` inside its `try/finally`; the branches are now an `if/elif/else` chain with identical behavior. Reproduced and verified locally on Nim 2.4.2 and 2.2.12 (macOS arm64); 2.2.6 and 2.0.x have no macOS arm64 binaries so they are covered only by CI. Polyform CI gains a `fixture-pure-nim` job on Nim 2.2.6 (new, unrun until pushed).
 - `nimble test` / `testFast` no longer hard-fail on hosts without GNU `timeout`/`gtimeout` (stock `macos-*` runners, Windows); they fall back to a portable bounded runner instead of refusing to run. Verified locally on macOS with `gtimeout` hidden from PATH; the macOS CI job is new and unrun until pushed, and the Windows path is only cross-compile checked, never run.
 
 ### Added

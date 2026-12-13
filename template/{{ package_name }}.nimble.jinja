@@ -140,27 +140,28 @@ proc runSuite(
     exec compileCmd
     if removeSourceAfterCompile and fileExists(file):
       rmFile(file)
+    # No early `return` in this try: on Nim >= 2.4 a `return` inside try/finally
+    # trips the NimScript VM assertion `savedPC < 0` (vm.nim), so branch instead.
     if secs == 0:
       echo "WARNING: " & TimeoutEnvVar & "=0; running " & file & " unbounded"
       exec quoteShell(bin) & " < " & devNull
-      return
-    if portable.len > 0:
+    elif portable.len > 0:
       # No shell constructs: the helper nulls stdin, enforces the bound and
       # prints the TIMEOUT report itself.
       exec quoteShell(portable) & " " & $secs & " " & quoteShell(file) & " " &
         quoteShell(bin)
-      return
-    let bounded =
-      quoteShell(gnu) & " --kill-after=10 " & $secs & " " & quoteShell(bin) & " < " &
-      devNull
-    when defined(windows):
-      exec bounded
     else:
-      # The report is assembled by printf so the literal marker never appears in
-      # the command text that nimscript echoes on any non-zero exit.
-      exec bounded & " || { rc=$?; if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then " &
-        "printf '%sOUT: %s exceeded %ss\\n' TIME " & quoteShell(file) & " " & $secs &
-        " >&2; fi; exit $rc; }"
+      let bounded =
+        quoteShell(gnu) & " --kill-after=10 " & $secs & " " & quoteShell(bin) & " < " &
+        devNull
+      when defined(windows):
+        exec bounded
+      else:
+        # The report is assembled by printf so the literal marker never appears in
+        # the command text that nimscript echoes on any non-zero exit.
+        exec bounded & " || { rc=$?; if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then " &
+          "printf '%sOUT: %s exceeded %ss\\n' TIME " & quoteShell(file) & " " & $secs &
+          " >&2; fi; exit $rc; }"
   finally:
     if fileExists(bin):
       rmFile(bin)

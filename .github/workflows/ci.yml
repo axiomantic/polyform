@@ -93,3 +93,34 @@ jobs:
           ! command -v gtimeout && ! command -v timeout
       - name: Verify fixture-pure-nim
         run: bash tests/test_fixtures.sh fixture-pure-nim test
+
+  fixture-oldest-nim:
+    # NimScript semantics shift between Nim releases (e.g. the 2.4 VM
+    # `savedPC < 0` assertion), so run one fixture on the oldest Nim that
+    # downstream CI pins, in addition to `stable` above.
+    name: Fixture (fixture-pure-nim, Nim 2.2.6)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: extractions/setup-just@v2
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: 2.2.6
+          parent-nim-install-directory: ${{ runner.temp }}
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install nph and tools
+        run: |
+          nimble install -y nph@0.7.0
+          echo "$HOME/.nimble/bin" >> $GITHUB_PATH
+      - name: Verify fixture-pure-nim
+        run: bash tests/test_fixtures.sh fixture-pure-nim test
