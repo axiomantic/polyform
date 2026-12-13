@@ -535,21 +535,29 @@ FORCE_ENV="$(echo "${PKG_SLUG}" | tr '[:lower:]' '[:upper:]')_FORCE_PORTABLE_TIM
           echo "ERROR: ${FORCE_ENV}=1 did not build the portable runner (GNU timeout still used?)" >&2
           exit 1
         fi
-        # Concurrent forced-portable runs share nimcache/tools; both must pass
-        # and no temp helper may be left behind (atomic publish).
-        (cd "${DEST}" && env "${FORCE_ENV}=1" nimble test >/tmp/pf-a.$$ 2>&1) &
+        # Helper publication race: two separate checkouts (own nimcache/bin, so
+        # their suite binaries cannot collide) share ONE nimcache/tools via
+        # symlink and rebuild/publish the helper at the same time; both must pass
+        # and no temp helper may be left behind.
+        PF_COPY="${FIXTURE_DIR}/${FIXTURE}-race"
+        rm -rf "${PF_COPY}"
+        cp -R "${DEST}" "${PF_COPY}"
+        mkdir -p "${DEST}/nimcache/tools"
+        rm -rf "${PF_COPY}/nimcache/tools"
+        ln -s "${DEST}/nimcache/tools" "${PF_COPY}/nimcache/tools"
+        (cd "${DEST}" && env "${FORCE_ENV}=1" nimble test >"${FIXTURE_DIR}/pf-a.log" 2>&1) &
         PF_A=$!
-        (cd "${DEST}" && env "${FORCE_ENV}=1" nimble test >/tmp/pf-b.$$ 2>&1) &
+        (cd "${PF_COPY}" && env "${FORCE_ENV}=1" nimble test >"${FIXTURE_DIR}/pf-b.log" 2>&1) &
         PF_B=$!
         PF_RC=0
         wait "${PF_A}" || PF_RC=1
         wait "${PF_B}" || PF_RC=1
         if [[ "${PF_RC}" -ne 0 ]]; then
-          echo "ERROR: concurrent forced-portable nimble test runs failed:" >&2
-          cat /tmp/pf-a.$$ /tmp/pf-b.$$ >&2
+          echo "ERROR: racing forced-portable nimble test runs failed:" >&2
+          cat "${FIXTURE_DIR}/pf-a.log" "${FIXTURE_DIR}/pf-b.log" >&2
           exit 1
         fi
-        rm -f /tmp/pf-a.$$ /tmp/pf-b.$$
+        rm -rf "${PF_COPY}" "${FIXTURE_DIR}/pf-a.log" "${FIXTURE_DIR}/pf-b.log"
         for BAD_SECS in abc 0 -5; do
           set +e
           BAD_HELPER_OUT=$("${DEST}"/nimcache/tools/bounded_run* "${BAD_SECS}" x true 2>&1)
