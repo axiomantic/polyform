@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-13
+
 ### Changed
-- **Renovate-Only Dependency Automation & Nimble Support:** Standardized root and downstream templates on Renovate-only version updates (centralized in `elijahr/renovate`, with GitHub native Dependabot security alerts remaining enabled at the repository level). Set top-level `"rangeStrategy": "update-lockfile"` across `.github/renovate.json` and `template/.github/renovate.json.jinja`, added `**/*.nimble` (`rangeStrategy: "update-lockfile"`, grouped minor/patch) plus GitHub Actions and dev-dependency grouping rules, and removed the top-level `"nimble"` ban from verifier checks while keeping upstream `renovate-config-validator` 100% green.
+- **Renovate-Only Dependency Automation & Nimble Support:** Standardized root and downstream templates on Renovate-only version updates (centralized in `elijahr/renovate`, with GitHub native Dependabot security alerts remaining enabled at the repository level). Set top-level `"rangeStrategy": "update-lockfile"` across `.github/renovate.json` and `template/.github/renovate.json.jinja`, added `**/*.nimble` (`rangeStrategy: "update-lockfile"`, grouped into `nimble dependencies`) plus GitHub Actions and dev-dependency grouping rules, and removed the top-level `"nimble"` ban from verifier checks while keeping upstream `renovate-config-validator` 100% green.
 - Renamed `.github/workflows/dependabot-verify.yml` and `template/.github/workflows/dependabot-verify.yml.jinja` to `.github/workflows/renovate-verify.yml` and `template/.github/workflows/renovate-verify.yml.jinja`, asserting `.github/dependabot.yml` absence alongside Python + `renovate-config-validator` checks.
+
+### Fixed
+- Trimmed trailing whitespace in `template/NEXT_STEPS.md.jinja` and `template/ONBOARDING.md.jinja` so downstream `pre-commit` `trailing-whitespace` hooks pass cleanly.
 
 ### Removed
 - Removed `.github/dependabot.yml`, `template/.github/dependabot.yml.jinja`, `.github/workflows/dependabot-verify.yml`, and `template/.github/workflows/dependabot-verify.yml.jinja`.
