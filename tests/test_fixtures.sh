@@ -193,27 +193,94 @@ for FIXTURE in "${FIXTURES[@]}"; do
   else
     test $(grep -c "CCACHE_BASEDIR" "${DEST}/.envrc") -eq 0
   fi
+  test ! -f "${DEST}/.github/dependabot.yml"
+  test ! -f "${DEST}/.github/workflows/dependabot-verify.yml"
+  test -f "${DEST}/.github/workflows/renovate-verify.yml"
+  test ! -f "${REPO_ROOT}/.github/dependabot.yml"
+  test ! -f "${REPO_ROOT}/.github/workflows/dependabot-verify.yml"
+  test -f "${REPO_ROOT}/.github/workflows/renovate-verify.yml"
+
   python3 -c '
-import json, re
-with open("'"${DEST}"'/.github/renovate.json", "r") as f:
-    data = json.load(f)
-assert "extends" in data, "renovate.json missing extends"
-assert "config:recommended" in data["extends"], "renovate.json missing config:recommended"
-assert "nimble" not in data, "renovate.json contains unsupported top-level nimble option"
-assert "customManagers" in data, "renovate.json missing customManagers"
-for cm in data["customManagers"]:
-    for s in cm.get("matchStrings", []):
-        py_s = re.sub(r"\(\?<([a-zA-Z0-9_]+)>", r"(?P<\1>", s)
-        re.compile(py_s)
-print("Renovate configuration validated successfully.")
+import json, os, re, tempfile
+
+def validate_renovate(path, *, expect_nimble_rule=False, expect_polyform_rule=False):
+    with open(path, "r") as f:
+        data = json.load(f)
+    assert "extends" in data, f"{path} missing extends"
+    assert "config:recommended" in data["extends"], f"{path} missing config:recommended"
+    rs = data.get("rangeStrategy")
+    assert rs == "update-lockfile", f"{path} expected rangeStrategy=update-lockfile, got {rs}"
+    assert "customManagers" in data, f"{path} missing customManagers"
+    for cm in data["customManagers"]:
+        for s in cm.get("matchStrings", []):
+            py_s = re.sub(r"\(\?<([a-zA-Z0-9_]+)>", r"(?P<\1>", s)
+            re.compile(py_s)
+    rules = data.get("packageRules", [])
+    if expect_polyform_rule:
+        assert any("axiomantic/polyform" in r.get("matchPackageNames", []) for r in rules), (
+            f"{path} missing axiomantic/polyform packageRule"
+        )
+    if expect_nimble_rule:
+        assert any(
+            "**/*.nimble" in r.get("matchFileNames", []) and r.get("rangeStrategy") == "update-lockfile"
+            for r in rules
+        ), f"{path} missing **/*.nimble update-lockfile packageRule"
+
+def assert_no_dependabot(repo_dir):
+    dep_yml = os.path.join(repo_dir, ".github", "dependabot.yml")
+    assert not os.path.exists(dep_yml), f"{dep_yml} must not exist in Renovate-only mode"
+
+assert_no_dependabot("'"${DEST}"'")
+assert_no_dependabot("'"${REPO_ROOT}"'")
+validate_renovate("'"${DEST}"'/.github/renovate.json", expect_nimble_rule=True, expect_polyform_rule=True)
+validate_renovate("'"${REPO_ROOT}"'/.github/renovate.json")
+
+# Negative controls: exercise the same validators against invalid inputs
+with tempfile.TemporaryDirectory() as td:
+    os.makedirs(os.path.join(td, ".github"), exist_ok=True)
+    with open(os.path.join(td, ".github", "dependabot.yml"), "w") as f:
+        f.write("version: 2\n")
+    try:
+        assert_no_dependabot(td)
+        raise AssertionError("Expected assert_no_dependabot to reject re-introduced dependabot.yml")
+    except AssertionError as e:
+        assert "must not exist" in str(e)
+
+    bad_json = os.path.join(td, "bad.json")
+    with open(bad_json, "w") as f:
+        f.write("{invalid json")
+    try:
+        validate_renovate(bad_json)
+        raise AssertionError("Expected validate_renovate to reject invalid JSON")
+    except json.JSONDecodeError:
+        pass
+
+    bad_regex = os.path.join(td, "bad_regex.json")
+    with open(bad_regex, "w") as f:
+        json.dump({
+            "extends": ["config:recommended"],
+            "rangeStrategy": "update-lockfile",
+            "customManagers": [{"customType": "regex", "matchStrings": ["(?<unclosed"]}]
+        }, f)
+    try:
+        validate_renovate(bad_regex)
+        raise AssertionError("Expected validate_renovate to reject invalid regex")
+    except re.error:
+        pass
+
+    bad_strategy = os.path.join(td, "bad_strategy.json")
+    with open(bad_strategy, "w") as f:
+        json.dump({"extends": ["config:recommended"], "rangeStrategy": "bump", "customManagers": []}, f)
+    try:
+        validate_renovate(bad_strategy)
+        raise AssertionError("Expected validate_renovate to reject non-update-lockfile rangeStrategy")
+    except AssertionError as e:
+        assert "update-lockfile" in str(e)
+
+print("Renovate configuration and negative controls validated successfully.")
 '
   npx --yes --package renovate renovate-config-validator "${DEST}/.github/renovate.json"
-  test -f "${DEST}/.github/dependabot.yml"
-
-  if grep -q 'package-ecosystem: "nimble"' "${DEST}/.github/dependabot.yml"; then
-    echo "ERROR: dependabot.yml must not contain unsupported nimble ecosystem" >&2
-    exit 1
-  fi
+  npx --yes --package renovate renovate-config-validator "${REPO_ROOT}/.github/renovate.json"
 
   grep -q "update-template:" "${DEST}/justfile"
   grep -E -q "^finish-onboarding.*:" "${DEST}/justfile"

@@ -21,14 +21,14 @@ polyform/
 │   ├── src_py/                # Python ctypes wrapper (Flavor C)
 │   ├── tests_py/              # Pytest test suite (Flavor C)
 │   ├── include/               # C/C++ foreign headers (Flavor D)
-│   └── .github/               # Workflows and Dependabot templates
+│   └── .github/               # Workflows and Renovate templates
 ├── tests/
 │   └── test_fixtures.sh       # Comprehensive 4-flavor rendering and verification harness
 ├── .github/
 │   └── workflows/
 │       ├── ci.yml             # Matrix CI running test_fixtures.sh across Ubuntu/macOS/Windows
 │       ├── bootstrap.yml      # GitHub Web UI auto-hydration workflow
-│       └── dependabot-verify.yml # Dependabot schema validator
+│       └── renovate-verify.yml # Renovate-only config schema validator
 └── justfile                   # Polyform maintainer commands (canonical test surface)
 ```
 

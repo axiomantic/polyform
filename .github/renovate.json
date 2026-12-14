@@ -3,6 +3,7 @@
   "extends": [
     "config:recommended"
   ],
+  "rangeStrategy": "update-lockfile",
   "customManagers": [
     {
       "customType": "regex",
@@ -73,6 +74,18 @@
       ],
       "groupName": "polyform template dependencies",
       "commitMessagePrefix": "chore(template):"
+    },
+    {
+      "description": "Group non-major GitHub Actions updates",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "github-actions"
     }
   ]
 }
