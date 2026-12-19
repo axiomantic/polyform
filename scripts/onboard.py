@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -185,7 +187,95 @@ def get_version_highlights_span(from_ref: str, to_ref: str) -> list[tuple[str, l
     return applicable if applicable else list(VERSION_HIGHLIGHTS.items())
 
 
-def finish_onboarding(repo_root: str, no_commit: bool = False) -> None:
+def ensure_github_watch(repo_root: str) -> str:
+    """Best-effort check and auto-subscribe to GitHub repository notifications via gh.
+
+    Returns one of: "subscribed", "already_subscribed", "ignored", "skipped", "warn".
+    """
+    if not shutil.which("gh"):
+        print("[INFO] GitHub CLI (gh) not found on PATH; skipping GitHub watch check.")
+        return "skipped"
+
+    view_res = subprocess.run(
+        ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    repo = view_res.stdout.strip()
+    if view_res.returncode != 0 or not repo:
+        print("[INFO] Skipping GitHub watch check (no GitHub remote, offline, or gh unauthenticated).")
+        return "skipped"
+
+    sub_endpoint = f"repos/{repo}/subscription"
+    manual_hint = (
+        "Click Watch -> All Activity on GitHub or run: "
+        f"gh api -X PUT {sub_endpoint} -f subscribed=true"
+    )
+
+    get_res = subprocess.run(
+        ["gh", "api", sub_endpoint],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if get_res.returncode == 0:
+        try:
+            data = json.loads(get_res.stdout)
+        except json.JSONDecodeError:
+            print(
+                f"[WARN] Could not parse GitHub notification subscription for {repo}. {manual_hint}",
+                file=sys.stderr,
+            )
+            return "warn"
+        if not isinstance(data, dict):
+            print(
+                f"[WARN] Unexpected GitHub notification subscription payload for {repo}. {manual_hint}",
+                file=sys.stderr,
+            )
+            return "warn"
+        if data.get("subscribed") is True:
+            print(f"[OK] Already watching GitHub notifications for {repo}.")
+            return "already_subscribed"
+        if data.get("ignored") is True:
+            print(f"[INFO] GitHub notifications for {repo} are explicitly ignored; respecting setting.")
+            return "ignored"
+    else:
+        err_text = f"{get_res.stderr}\n{get_res.stdout}"
+        if not re.search(r"\b404\b", err_text):
+            err_detail = get_res.stderr.strip() or f"exit {get_res.returncode}"
+            print(
+                f"[WARN] Could not check GitHub notification subscription for {repo} ({err_detail}). {manual_hint}",
+                file=sys.stderr,
+            )
+            return "warn"
+
+    put_res = subprocess.run(
+        ["gh", "api", "-X", "PUT", sub_endpoint, "-f", "subscribed=true"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if put_res.returncode == 0:
+        print(f"[OK] Subscribed to GitHub notifications for {repo}.")
+        return "subscribed"
+
+    put_detail = put_res.stderr.strip() or f"exit {put_res.returncode}"
+    print(
+        f"[WARN] Could not subscribe to GitHub notifications for {repo} ({put_detail}). {manual_hint}",
+        file=sys.stderr,
+    )
+    return "warn"
+
+
+def finish_onboarding(
+    repo_root: str,
+    no_commit: bool = False,
+    skip_watch_check: bool = False,
+) -> None:
     """Remove ONBOARDING.md, strip banner from AGENTS.md, and commit with trailers."""
     onboarding_file = os.path.join(repo_root, "ONBOARDING.md")
     agents_file = os.path.join(repo_root, "AGENTS.md")
@@ -200,6 +290,9 @@ def finish_onboarding(repo_root: str, no_commit: bool = False) -> None:
     if not removed_file and not stripped_banner:
         print("Notice: No pending onboarding artifacts found. Workspace is already clean.")
         return
+
+    if not skip_watch_check:
+        ensure_github_watch(repo_root)
 
     # Check if repository has an existing commit
     has_commits = (
@@ -402,6 +495,11 @@ def main() -> None:
         action="store_true",
         help="Strip banner and delete ONBOARDING.md, but stage changes without committing",
     )
+    finish_parser.add_argument(
+        "--skip-watch-check",
+        action="store_true",
+        help="Skip checking and subscribing to GitHub repository notifications via gh",
+    )
 
     rearm_parser = subparsers.add_parser("rearm", help="Re-arm onboarding after template update")
     rearm_parser.add_argument("--from", dest="from_ref", default="unknown", help="Previous template ref")
@@ -411,7 +509,11 @@ def main() -> None:
     repo_root = os.getcwd()
 
     if args.command == "finish":
-        finish_onboarding(repo_root, no_commit=args.no_commit)
+        finish_onboarding(
+            repo_root,
+            no_commit=args.no_commit,
+            skip_watch_check=args.skip_watch_check,
+        )
     elif args.command == "rearm":
         rearm_onboarding(repo_root, args.from_ref, args.to_ref)
 

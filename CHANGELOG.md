@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **GitHub Notification Watch Check in Onboarding (`scripts/onboard.py`):** `just finish-onboarding` now checks the repository's GitHub notification subscription via `gh` and automatically subscribes the operator (`gh api -X PUT repos/{owner}/{repo}/subscription -f subscribed=true`) when not yet watching, respecting explicit `ignored` settings, skipping cleanly when offline/unauthenticated or without a GitHub remote, warning without failing on transient API errors, and supporting `--skip-watch-check` to opt out.
+
 ## [0.9.0] - 2026-12-13
 
 ### Changed

@@ -888,12 +888,66 @@ ${FAST_HANG_OUT}"
       must grep -q "Copier Working Tree Delta & Status" "${DEST}/ONBOARDING.md"
       must grep -q "Apple Silicon GPU Runner" "${DEST}/ONBOARDING.md"
 
-      # 3. Test --no-commit flag
+      # 3. Test --no-commit flag (with --skip-watch-check verified against a stub gh)
+      GH_STUB_DIR="${FIXTURE_DIR}/gh-stub-bin"
+      GH_STUB_LOG="${FIXTURE_DIR}/gh-stub.log"
+      mkdir -p "${GH_STUB_DIR}"
+      cat <<'EOF' > "${GH_STUB_DIR}/gh"
+#!/usr/bin/env python3
+import json, os, sys
+
+args = sys.argv[1:]
+log_path = os.environ.get("GH_STUB_LOG")
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(args) + "\n")
+
+mode = os.environ.get("GH_STUB_MODE", "offline")
+if args[:2] == ["repo", "view"]:
+    if mode == "offline":
+        print("no git remotes found", file=sys.stderr)
+        sys.exit(1)
+    print("acme/demo")
+    sys.exit(0)
+
+if args[:1] == ["api"]:
+    is_put = "-X" in args and "PUT" in args
+    if not is_put:
+        if mode == "already_subscribed":
+            print(json.dumps({"subscribed": True, "ignored": False}))
+            sys.exit(0)
+        if mode == "ignored":
+            print(json.dumps({"subscribed": False, "ignored": True}))
+            sys.exit(0)
+        if mode in ("not_subscribed", "put_fail"):
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            sys.exit(1)
+        if mode == "get_500":
+            print("gh: Internal Server Error (HTTP 500)", file=sys.stderr)
+            sys.exit(1)
+    else:
+        if mode == "not_subscribed":
+            print(json.dumps({"subscribed": True, "ignored": False}))
+            sys.exit(0)
+        if mode == "put_fail":
+            print("gh: Resource not accessible by integration (HTTP 403)", file=sys.stderr)
+            sys.exit(1)
+
+print(f"unexpected gh stub invocation: {args}", file=sys.stderr)
+sys.exit(2)
+EOF
+      chmod +x "${GH_STUB_DIR}/gh"
+
+      : > "${GH_STUB_LOG}"
       PREV_HEAD=$(cd "${DEST}" && git rev-parse HEAD)
-      (cd "${DEST}" && just finish-onboarding --no-commit)
+      (cd "${DEST}" && PATH="${GH_STUB_DIR}:${PATH}" GH_STUB_LOG="${GH_STUB_LOG}" GH_STUB_MODE="not_subscribed" just finish-onboarding --no-commit --skip-watch-check)
       must test ! -f "${DEST}/ONBOARDING.md"
       if grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"; then
-        echo "ERROR: AGENTS.md banner was not stripped by finish-onboarding --no-commit" >&2
+        echo "ERROR: AGENTS.md banner was not stripped by finish-onboarding --no-commit --skip-watch-check" >&2
+        exit 1
+      fi
+      if [[ -s "${GH_STUB_LOG}" ]]; then
+        echo "ERROR: --skip-watch-check still invoked gh: $(cat "${GH_STUB_LOG}")" >&2
         exit 1
       fi
       CURR_HEAD=$(cd "${DEST}" && git rev-parse HEAD)
@@ -902,14 +956,82 @@ ${FAST_HANG_OUT}"
         exit 1
       fi
 
+      # 3b. Deterministic hermetic verification of ensure_github_watch across all 5 cases
+      python3 -c '
+import contextlib, importlib.util, io, json, os
+
+spec = importlib.util.spec_from_file_location("onboard", "'"${DEST}"'/scripts/onboard.py")
+onboard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(onboard)
+
+stub_dir = "'"${GH_STUB_DIR}"'"
+log_path = "'"${GH_STUB_LOG}"'"
+repo_root = "'"${DEST}"'"
+orig_path = os.environ.get("PATH", "")
+
+def run_case(mode):
+    if os.path.exists(log_path):
+        os.remove(log_path)
+    os.environ["PATH"] = stub_dir + os.pathsep + orig_path
+    os.environ["GH_STUB_LOG"] = log_path
+    os.environ["GH_STUB_MODE"] = mode
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            res = onboard.ensure_github_watch(repo_root)
+    finally:
+        os.environ["PATH"] = orig_path
+    calls = []
+    if os.path.exists(log_path):
+        with open(log_path, "r", encoding="utf-8") as f:
+            calls = [json.loads(line) for line in f if line.strip()]
+    return res, calls, out.getvalue(), err.getvalue()
+
+# 1. Already subscribed -> no PUT
+res, calls, out, err = run_case("already_subscribed")
+assert res == "already_subscribed", f"expected already_subscribed, got {res}"
+assert not any("PUT" in c for c in calls), f"unexpected PUT call: {calls}"
+
+# 2. Not subscribed (404) -> invokes PUT and returns subscribed
+res, calls, out, err = run_case("not_subscribed")
+assert res == "subscribed", f"expected subscribed, got {res}"
+expected_put = ["api", "-X", "PUT", "repos/acme/demo/subscription", "-f", "subscribed=true"]
+assert expected_put in calls, f"expected PUT call {expected_put}, got {calls}"
+
+# 3. Explicitly ignored -> respects setting, no PUT
+res, calls, out, err = run_case("ignored")
+assert res == "ignored", f"expected ignored, got {res}"
+assert not any("PUT" in c for c in calls), f"unexpected PUT call for ignored repo: {calls}"
+
+# 4. Offline / no remote -> skipped, no GET or PUT
+res, calls, out, err = run_case("offline")
+assert res == "skipped", f"expected skipped, got {res}"
+assert not any(c[:1] == ["api"] for c in calls), f"unexpected api call when offline: {calls}"
+
+# 5a. Negative control: PUT failure -> warn, non-fatal
+res, calls, out, err = run_case("put_fail")
+assert res == "warn", f"expected warn on PUT failure, got {res}"
+assert expected_put in calls, f"expected PUT attempt before failure, got {calls}"
+assert "[WARN]" in err, f"expected [WARN] on stderr, got: {err!r}"
+
+# 5b. Negative control: non-404 GET failure (HTTP 500) -> warn, no PUT
+res, calls, out, err = run_case("get_500")
+assert res == "warn", f"expected warn on HTTP 500 GET failure, got {res}"
+assert not any("PUT" in c for c in calls), f"unexpected PUT call after HTTP 500 GET: {calls}"
+assert "[WARN]" in err, f"expected [WARN] on stderr, got: {err!r}"
+
+print("ensure_github_watch hermetic test matrix (6 cases) passed cleanly.")
+'
+
       # 4. Simulate a real upgrade delta in .copier-answers.yml and re-arm
       (cd "${DEST}" && sed -i '' -e 's/^_commit:.*/_commit: v0.7.0/' .copier-answers.yml 2>/dev/null || sed -i -e 's/^_commit:.*/_commit: v0.7.0/' .copier-answers.yml)
       (cd "${DEST}" && python3 scripts/onboard.py rearm --from v0.6.0 --to v0.7.0)
       must test -f "${DEST}/ONBOARDING.md"
       must grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"
 
-      # 5. Complete upgrade onboarding and assert upgrade commit message + trailer
-      (cd "${DEST}" && just finish-onboarding)
+      # 5. Complete upgrade onboarding under simulated PUT failure (non-fatal) and assert upgrade commit message + trailer
+      (cd "${DEST}" && PATH="${GH_STUB_DIR}:${PATH}" GH_STUB_LOG="${GH_STUB_LOG}" GH_STUB_MODE="put_fail" just finish-onboarding)
+      rm -rf "${GH_STUB_DIR}" "${GH_STUB_LOG}"
       must test ! -f "${DEST}/ONBOARDING.md"
       if grep -q "<!-- POLYFORM_ONBOARDING_START -->" "${DEST}/AGENTS.md"; then
         echo "ERROR: AGENTS.md banner was not stripped on final finish-onboarding" >&2
