@@ -187,6 +187,20 @@ def get_version_highlights_span(from_ref: str, to_ref: str) -> list[tuple[str, l
     return applicable if applicable else list(VERSION_HIGHLIGHTS.items())
 
 
+def _parse_gh_http_response(raw: str) -> tuple[int | None, str]:
+    """Parse HTTP status code and response body from `gh api -i` output."""
+    status: int | None = None
+    rest = raw
+    while True:
+        match = re.match(r"^HTTP/\S+\s+(\d{3})\b", rest)
+        if not match:
+            break
+        status = int(match.group(1))
+        parts = re.split(r"\r?\n\r?\n", rest, maxsplit=1)
+        rest = parts[1] if len(parts) == 2 else ""
+    return status, rest
+
+
 def ensure_github_watch(repo_root: str) -> str:
     """Best-effort check and auto-subscribe to GitHub repository notifications via gh.
 
@@ -211,19 +225,20 @@ def ensure_github_watch(repo_root: str) -> str:
     sub_endpoint = f"repos/{repo}/subscription"
     manual_hint = (
         "Click Watch -> All Activity on GitHub or run: "
-        f"gh api -X PUT {sub_endpoint} -f subscribed=true"
+        f"gh api -X PUT {sub_endpoint} -F subscribed=true"
     )
 
     get_res = subprocess.run(
-        ["gh", "api", sub_endpoint],
+        ["gh", "api", "-i", sub_endpoint],
         cwd=repo_root,
         capture_output=True,
         text=True,
         check=False,
     )
+    status, body = _parse_gh_http_response(get_res.stdout)
     if get_res.returncode == 0:
         try:
-            data = json.loads(get_res.stdout)
+            data = json.loads(body)
         except json.JSONDecodeError:
             print(
                 f"[WARN] Could not parse GitHub notification subscription for {repo}. {manual_hint}",
@@ -243,9 +258,15 @@ def ensure_github_watch(repo_root: str) -> str:
             print(f"[INFO] GitHub notifications for {repo} are explicitly ignored; respecting setting.")
             return "ignored"
     else:
-        err_text = f"{get_res.stderr}\n{get_res.stdout}"
-        if not re.search(r"\b404\b", err_text):
-            err_detail = get_res.stderr.strip() or f"exit {get_res.returncode}"
+        if status is None and body.strip():
+            try:
+                err_payload = json.loads(body)
+            except json.JSONDecodeError:
+                err_payload = None
+            if isinstance(err_payload, dict) and str(err_payload.get("status")) == "404":
+                status = 404
+        if status != 404:
+            err_detail = get_res.stderr.strip() or (f"HTTP {status}" if status is not None else f"exit {get_res.returncode}")
             print(
                 f"[WARN] Could not check GitHub notification subscription for {repo} ({err_detail}). {manual_hint}",
                 file=sys.stderr,
@@ -253,7 +274,7 @@ def ensure_github_watch(repo_root: str) -> str:
             return "warn"
 
     put_res = subprocess.run(
-        ["gh", "api", "-X", "PUT", sub_endpoint, "-f", "subscribed=true"],
+        ["gh", "api", "-X", "PUT", sub_endpoint, "-F", "subscribed=true"],
         cwd=repo_root,
         capture_output=True,
         text=True,

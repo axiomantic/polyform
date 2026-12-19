@@ -903,30 +903,66 @@ if log_path:
         f.write(json.dumps(args) + "\n")
 
 mode = os.environ.get("GH_STUB_MODE", "offline")
-if args[:2] == ["repo", "view"]:
+repo = "acme/404" if mode == "get_500_repo_404" else "acme/demo"
+
+if args == ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]:
     if mode == "offline":
         print("no git remotes found", file=sys.stderr)
         sys.exit(1)
-    print("acme/demo")
+    print(repo)
     sys.exit(0)
 
 if args[:1] == ["api"]:
     is_put = "-X" in args and "PUT" in args
     if not is_put:
+        if args != ["api", "-i", f"repos/{repo}/subscription"]:
+            print(f"unexpected GET args: {args}", file=sys.stderr)
+            sys.exit(2)
         if mode == "already_subscribed":
-            print(json.dumps({"subscribed": True, "ignored": False}))
+            sys.stdout.write(
+                "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                + json.dumps({"subscribed": True, "ignored": False})
+                + "\n"
+            )
+            sys.exit(0)
+        if mode == "unsubscribed_200":
+            sys.stdout.write(
+                "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                + json.dumps({"subscribed": False, "ignored": False})
+                + "\n"
+            )
             sys.exit(0)
         if mode == "ignored":
-            print(json.dumps({"subscribed": False, "ignored": True}))
+            sys.stdout.write(
+                "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                + json.dumps({"subscribed": False, "ignored": True})
+                + "\n"
+            )
             sys.exit(0)
         if mode in ("not_subscribed", "put_fail"):
+            sys.stdout.write(
+                "HTTP/2.0 404 Not Found\r\nContent-Type: application/json\r\n\r\n"
+                + json.dumps({"message": "Not Found", "status": "404"})
+                + "\n"
+            )
             print("gh: Not Found (HTTP 404)", file=sys.stderr)
             sys.exit(1)
-        if mode == "get_500":
-            print("gh: Internal Server Error (HTTP 500)", file=sys.stderr)
+        if mode == "get_500_repo_404":
+            sys.stdout.write(
+                "HTTP/2.0 500 Internal Server Error\r\nContent-Type: application/json\r\n\r\n"
+                + json.dumps({"message": "Internal Server Error for acme/404"})
+                + "\n"
+            )
+            print("gh: Internal Server Error (HTTP 500) for acme/404", file=sys.stderr)
             sys.exit(1)
     else:
-        if mode == "not_subscribed":
+        if "-f" in args:
+            print("gh: Unprocessable Entity (HTTP 422): subscribed must be boolean (use -F, not -f)", file=sys.stderr)
+            sys.exit(1)
+        if args != ["api", "-X", "PUT", f"repos/{repo}/subscription", "-F", "subscribed=true"]:
+            print(f"unexpected PUT args: {args}", file=sys.stderr)
+            sys.exit(2)
+        if mode in ("not_subscribed", "unsubscribed_200"):
             print(json.dumps({"subscribed": True, "ignored": False}))
             sys.exit(0)
         if mode == "put_fail":
@@ -956,9 +992,9 @@ EOF
         exit 1
       fi
 
-      # 3b. Deterministic hermetic verification of ensure_github_watch across all 5 cases
+      # 3b. Deterministic hermetic verification of ensure_github_watch across all 8 cases
       python3 -c '
-import contextlib, importlib.util, io, json, os
+import contextlib, importlib.util, io, json, os, tempfile
 
 spec = importlib.util.spec_from_file_location("onboard", "'"${DEST}"'/scripts/onboard.py")
 onboard = importlib.util.module_from_spec(spec)
@@ -969,10 +1005,14 @@ log_path = "'"${GH_STUB_LOG}"'"
 repo_root = "'"${DEST}"'"
 orig_path = os.environ.get("PATH", "")
 
-def run_case(mode):
+expected_view = ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]
+expected_get = ["api", "-i", "repos/acme/demo/subscription"]
+expected_put = ["api", "-X", "PUT", "repos/acme/demo/subscription", "-F", "subscribed=true"]
+
+def run_case(mode, *, path_override=None):
     if os.path.exists(log_path):
         os.remove(log_path)
-    os.environ["PATH"] = stub_dir + os.pathsep + orig_path
+    os.environ["PATH"] = path_override if path_override is not None else (stub_dir + os.pathsep + orig_path)
     os.environ["GH_STUB_LOG"] = log_path
     os.environ["GH_STUB_MODE"] = mode
     out, err = io.StringIO(), io.StringIO()
@@ -987,40 +1027,51 @@ def run_case(mode):
             calls = [json.loads(line) for line in f if line.strip()]
     return res, calls, out.getvalue(), err.getvalue()
 
-# 1. Already subscribed -> no PUT
+# 1. Already subscribed -> exact GET only, no PUT
 res, calls, out, err = run_case("already_subscribed")
 assert res == "already_subscribed", f"expected already_subscribed, got {res}"
-assert not any("PUT" in c for c in calls), f"unexpected PUT call: {calls}"
+assert calls == [expected_view, expected_get], f"unexpected calls: {calls}"
 
-# 2. Not subscribed (404) -> invokes PUT and returns subscribed
+# 2. Not subscribed (HTTP 404) -> invokes PUT with -F subscribed=true
 res, calls, out, err = run_case("not_subscribed")
 assert res == "subscribed", f"expected subscribed, got {res}"
-expected_put = ["api", "-X", "PUT", "repos/acme/demo/subscription", "-f", "subscribed=true"]
-assert expected_put in calls, f"expected PUT call {expected_put}, got {calls}"
+assert calls == [expected_view, expected_get, expected_put], f"unexpected calls: {calls}"
 
-# 3. Explicitly ignored -> respects setting, no PUT
+# 3. HTTP 200 with subscribed=false, ignored=false -> invokes PUT with -F subscribed=true
+res, calls, out, err = run_case("unsubscribed_200")
+assert res == "subscribed", f"expected subscribed, got {res}"
+assert calls == [expected_view, expected_get, expected_put], f"unexpected calls: {calls}"
+
+# 4. Explicitly ignored -> respects setting, exact GET only, no PUT
 res, calls, out, err = run_case("ignored")
 assert res == "ignored", f"expected ignored, got {res}"
-assert not any("PUT" in c for c in calls), f"unexpected PUT call for ignored repo: {calls}"
+assert calls == [expected_view, expected_get], f"unexpected calls: {calls}"
 
-# 4. Offline / no remote -> skipped, no GET or PUT
+# 5. Offline / no remote -> skipped, exact repo view only
 res, calls, out, err = run_case("offline")
 assert res == "skipped", f"expected skipped, got {res}"
-assert not any(c[:1] == ["api"] for c in calls), f"unexpected api call when offline: {calls}"
+assert calls == [expected_view], f"unexpected calls: {calls}"
 
-# 5a. Negative control: PUT failure -> warn, non-fatal
+# 6. gh absent from PATH -> skipped, zero invocations
+with tempfile.TemporaryDirectory() as empty_bin:
+    res, calls, out, err = run_case("not_subscribed", path_override=empty_bin)
+assert res == "skipped", f"expected skipped when gh missing, got {res}"
+assert calls == [], f"unexpected calls when gh missing: {calls}"
+
+# 7. Negative control: PUT failure (HTTP 403) -> warn, non-fatal
 res, calls, out, err = run_case("put_fail")
 assert res == "warn", f"expected warn on PUT failure, got {res}"
-assert expected_put in calls, f"expected PUT attempt before failure, got {calls}"
+assert calls == [expected_view, expected_get, expected_put], f"unexpected calls: {calls}"
 assert "[WARN]" in err, f"expected [WARN] on stderr, got: {err!r}"
+assert "-F subscribed=true" in err, f"expected -F hint on stderr, got: {err!r}"
 
-# 5b. Negative control: non-404 GET failure (HTTP 500) -> warn, no PUT
-res, calls, out, err = run_case("get_500")
+# 8. Negative control: non-404 GET failure (HTTP 500) on repo named acme/404 -> warn, zero PUT calls
+res, calls, out, err = run_case("get_500_repo_404")
 assert res == "warn", f"expected warn on HTTP 500 GET failure, got {res}"
-assert not any("PUT" in c for c in calls), f"unexpected PUT call after HTTP 500 GET: {calls}"
+assert calls == [expected_view, ["api", "-i", "repos/acme/404/subscription"]], f"unexpected calls: {calls}"
 assert "[WARN]" in err, f"expected [WARN] on stderr, got: {err!r}"
 
-print("ensure_github_watch hermetic test matrix (6 cases) passed cleanly.")
+print("ensure_github_watch hermetic test matrix (8 cases) passed cleanly.")
 '
 
       # 4. Simulate a real upgrade delta in .copier-answers.yml and re-arm
